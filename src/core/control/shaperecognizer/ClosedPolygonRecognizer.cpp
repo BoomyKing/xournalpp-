@@ -12,7 +12,10 @@
 #include "ShapeRecognizerConfig.h"  // for RDEBUG, SLANT_TOLERANCE
 
 namespace {
-// All lengths are relative to the diagonal of the stroke's bounding box.
+// Lengths are relative to the diagonal of the stroke's bounding box. Those that judge how well a polygon fits are
+// relative to the stroke's size instead: the diagonal, but for long thin shapes at most THIN_SIZE times their
+// thickness. (Relative to the diagonal alone, a short side of a long thin rectangle is within the tolerances, and the
+// rectangle turns into a triangle.)
 constexpr double CLOSING_TOLERANCE = 0.2;        ///< max gap between the stroke's start and end
 constexpr double SIMPLIFY_TOLERANCE = 0.07;      ///< outline simplification (Ramer-Douglas-Peucker)
 constexpr double MIN_EDGE_LENGTH = 0.12;         ///< shorter edges are merged into their neighbours
@@ -28,7 +31,7 @@ constexpr double STRICT_MEAN_FIT_TOLERANCE = 0.06;         ///< mean distance fr
 constexpr size_t MAX_POINTS = 1500;                        ///< longer strokes are subsampled
 /// At most this part of the stroke's length may be cut off as lead-in hook or overshoot
 constexpr double MAX_CUT_FRACTION = 0.25;
-/// ...and it must stay this close to the polygon (relative to the diagonal)
+/// ...and it must stay this close to the polygon
 constexpr double MAX_CUT_DISTANCE = 0.2;
 /// Area enclosed by the stroke relative to the polygon's area: lower means it winds both ways, like an 8
 constexpr double MIN_AREA_RATIO = 0.6;
@@ -37,12 +40,41 @@ constexpr double MIN_SINGLE_CORNER_SHARPNESS = 0.3;
 /// Smaller strokes (in pt, about 7 mm) are left to the strict recognizer: at handwriting size the corners of a
 /// letter can't be told from the curves of a hasty polygon
 constexpr double MIN_DIAGONAL = 20.0;
+constexpr double THIN_SIZE = 2.5;
+/// A polygon from the strict recognizer may stray from the stroke by at most this part of the stroke's thickness
+constexpr double STRICT_MAX_FIT_THICKNESS = 0.5;
+/// The bulge of sides shorter than this part of the size is measured relative to this length
+constexpr double SHORT_SIDE_PART = 0.7;
 
 struct P {
     double x, y;
 };
 
 auto dist(const P& a, const P& b) -> double { return std::hypot(a.x - b.x, a.y - b.y); }
+
+/// The stroke's extent across its main direction (from its principal axes)
+auto thickness(const std::vector<P>& pts) -> double {
+    if (pts.empty()) {
+        return 0;
+    }
+    double cx = 0, cy = 0;
+    for (const P& p: pts) {
+        cx += p.x, cy += p.y;
+    }
+    cx /= static_cast<double>(pts.size()), cy /= static_cast<double>(pts.size());
+    double xx = 0, xy = 0, yy = 0;
+    for (const P& p: pts) {
+        xx += (p.x - cx) * (p.x - cx), xy += (p.x - cx) * (p.y - cy), yy += (p.y - cy) * (p.y - cy);
+    }
+    const double angle = std::atan2(2 * xy, xx - yy) / 2;  // main direction
+    const double nx = -std::sin(angle), ny = std::cos(angle);
+    double lo = std::numeric_limits<double>::max(), hi = std::numeric_limits<double>::lowest();
+    for (const P& p: pts) {
+        const double w = p.x * nx + p.y * ny;
+        lo = std::min(lo, w), hi = std::max(hi, w);
+    }
+    return hi - lo;
+}
 
 auto distToSegment(const P& p, const P& a, const P& b) -> double {
     const double dx = b.x - a.x, dy = b.y - a.y;
@@ -302,6 +334,12 @@ auto ClosedPolygonRecognizer::fitsStroke(const Stroke* stroke, const Stroke* pol
     if (diag <= 0) {
         return false;
     }
+    std::vector<P> strokePts;
+    for (const auto& p: sp) {
+        strokePts.push_back({p.x, p.y});
+    }
+    const double thick = thickness(strokePts);
+    const double size = std::min(diag, THIN_SIZE * thick);
     // no corner far outside the stroke's bounding box
     const double margin = CORNER_MARGIN * diag;
     for (const auto& p: pp) {
@@ -312,7 +350,7 @@ auto ClosedPolygonRecognizer::fitsStroke(const Stroke* stroke, const Stroke* pol
     }
     // the stroke follows the polygon's outline
     const size_t step = std::max<size_t>(1, sp.size() / MAX_POINTS);
-    double sum = 0;
+    double sum = 0, worst = 0;
     size_t count = 0;
     for (size_t k = 0; k < sp.size(); k += step) {
         const P q{sp[k].x, sp[k].y};
@@ -321,11 +359,17 @@ auto ClosedPolygonRecognizer::fitsStroke(const Stroke* stroke, const Stroke* pol
             d = std::min(d, distToSegment(q, {pp[i].x, pp[i].y}, {pp[i + 1].x, pp[i + 1].y}));
         }
         sum += d;
+        worst = std::max(worst, d);
         count++;
     }
-    const double mean = sum / static_cast<double>(count) / diag;
+    const double mean = sum / static_cast<double>(count) / size;
     if (mean > STRICT_MEAN_FIT_TOLERANCE) {
         RDEBUG("polygon does not follow the stroke (mean %.3f)", mean);
+        return false;
+    }
+    // (a long thin rectangle drawn as a triangle: one of its short sides is a whole thickness away)
+    if (worst > STRICT_MAX_FIT_THICKNESS * thick) {
+        RDEBUG("polygon misses part of the stroke (%.1f away, thickness %.1f)", worst, thick);
         return false;
     }
     return true;
@@ -355,6 +399,7 @@ auto ClosedPolygonRecognizer::recognize(const Stroke* stroke) -> std::unique_ptr
     if (!(diag >= MIN_DIAGONAL)) {
         return nullptr;
     }
+    const double size = std::min(diag, THIN_SIZE * thickness(pts));
 
     // 1. Where does the stroke close? Cut off any lead-in hook or overshoot past that point.
     size_t closeA = 0, closeB = n - 1;
@@ -411,7 +456,7 @@ auto ClosedPolygonRecognizer::recognize(const Stroke* stroke) -> std::unique_ptr
 
     // 3. Simplify the outline and merge nearly straight or tiny pieces
     std::vector<size_t> keep{0};
-    simplify(ring, 0, ring.size() - 1, SIMPLIFY_TOLERANCE * diag, keep);
+    simplify(ring, 0, ring.size() - 1, SIMPLIFY_TOLERANCE * size, keep);
     std::vector<P> v;
     for (size_t i: keep) {
         v.push_back(ring[i]);
@@ -422,7 +467,7 @@ auto ClosedPolygonRecognizer::recognize(const Stroke* stroke) -> std::unique_ptr
         for (size_t i = 0; i < v.size() && v.size() > 3; i++) {
             const P& prev = v[(i + v.size() - 1) % v.size()];
             const P& next = v[(i + 1) % v.size()];
-            if (turnAngle(prev, v[i], next) < MERGE_ANGLE || dist(prev, v[i]) < MIN_EDGE_LENGTH * diag) {
+            if (turnAngle(prev, v[i], next) < MERGE_ANGLE || dist(prev, v[i]) < MIN_EDGE_LENGTH * size) {
                 v.erase(v.begin() + static_cast<std::ptrdiff_t>(i));
                 changed = true;
                 break;
@@ -430,7 +475,7 @@ auto ClosedPolygonRecognizer::recognize(const Stroke* stroke) -> std::unique_ptr
         }
     }
     // How far the stroke strays from a polygon: mean and max distance, relative to the diagonal
-    auto fit = [&loop, diag](const std::vector<P>& poly) -> std::pair<double, double> {
+    auto fit = [&loop, size](const std::vector<P>& poly) -> std::pair<double, double> {
         double sum = 0, worst = 0;
         for (const P& p: loop) {
             double d = std::numeric_limits<double>::max();
@@ -440,7 +485,7 @@ auto ClosedPolygonRecognizer::recognize(const Stroke* stroke) -> std::unique_ptr
             sum += d;
             worst = std::max(worst, d);
         }
-        return {sum / static_cast<double>(loop.size()) / diag, worst / diag};
+        return {sum / static_cast<double>(loop.size()) / size, worst / size};
     };
     auto fits = [](std::pair<double, double> f) {
         return f.first <= MEAN_FIT_TOLERANCE && f.second <= MAX_FIT_TOLERANCE;
@@ -499,7 +544,7 @@ auto ClosedPolygonRecognizer::recognize(const Stroke* stroke) -> std::unique_ptr
         for (size_t i = 0; i < v.size(); i++) {
             d = std::min(d, distToSegment(pts[k], v[i], v[(i + 1) % v.size()]));
         }
-        if (d > MAX_CUT_DISTANCE * diag) {
+        if (d > MAX_CUT_DISTANCE * size) {
             RDEBUG("closed polygon: the stroke leaves the polygon before or after the loop");
             return nullptr;
         }
@@ -541,7 +586,9 @@ auto ClosedPolygonRecognizer::recognize(const Stroke* stroke) -> std::unique_ptr
         for (size_t i = 0; i < v.size(); i++) {
             const double len = dist(v[i], v[(i + 1) % v.size()]);
             if (count[i] > 0 && len > 0) {
-                total += bulge[i] / static_cast<double>(count[i]) / len;
+                // (the short sides of a long thin shape are measured against a longer length: a little wobble is
+                // a large part of their length)
+                total += bulge[i] / static_cast<double>(count[i]) / std::max(len, SHORT_SIDE_PART * size);
             }
         }
         const double average = total / static_cast<double>(v.size());

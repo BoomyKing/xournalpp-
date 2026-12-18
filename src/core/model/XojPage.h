@@ -71,6 +71,9 @@ public:
      * between elements when possible (so that handwriting is not cut through); empty space at its end is left out.
      */
     std::vector<std::pair<double, double>> getSheets() const;
+    /// The height to export as one picture: for an endless page longer than a sheet, down to a little below the
+    /// last thing on it (it may have lots of empty space below); otherwise the whole page
+    double getUsedHeight() const;
 
     size_t getPdfPageNr() const;
 

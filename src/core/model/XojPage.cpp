@@ -47,6 +47,21 @@ auto XojPage::getSheetHeight() const -> double { return this->sheetHeight; }
 
 void XojPage::setSheetHeight(double sheetHeight) { this->sheetHeight = std::max(0.0, sheetHeight); }
 
+auto XojPage::getUsedHeight() const -> double {
+    const double sheet = this->sheetHeight;
+    if (!isEndless() || this->height <= sheet * 1.001) {
+        return this->height;
+    }
+    constexpr double MARGIN = 28.35;  // 1 cm below the content
+    double contentBottom = 0;
+    for (const Layer* l: this->layer) {
+        for (const Element* e: l->getElementsView()) {
+            contentBottom = std::max(contentBottom, e->getY() + e->getElementHeight());
+        }
+    }
+    return std::clamp(contentBottom + MARGIN, std::min(sheet, this->height), this->height);
+}
+
 auto XojPage::getSheets() const -> std::vector<std::pair<double, double>> {
     const double sheet = this->sheetHeight;
     if (!isEndless() || this->height <= sheet * 1.001) {

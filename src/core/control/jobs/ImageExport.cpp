@@ -85,7 +85,7 @@ auto ImageExport::renderPage(Document* doc, size_t pageNo, double zoom) -> cairo
         return nullptr;
     }
     ConstPageRef page = doc->getPage(pageNo);
-    const double width = page->getWidth(), height = page->getHeight();
+    const double width = page->getWidth(), height = page->getUsedHeight();
     zoom = std::min({zoom, MAX_IMAGE_SIDE / width, MAX_IMAGE_SIDE / height});
     cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, static_cast<int>(std::round(width * zoom)),
                                                           static_cast<int>(std::round(height * zoom)));
@@ -250,7 +250,8 @@ void ImageExport::exportImagePage(size_t pageId, size_t id, double zoomRatio, Ex
     std::shared_lock<Document> lock(*doc);
     ConstPageRef page = doc->getPage(pageId);
 
-    zoomRatio = createSurface(page->getWidth(), page->getHeight(), id, zoomRatio);
+    // (an endless page stops a little below its content)
+    zoomRatio = createSurface(page->getWidth(), page->getUsedHeight(), id, zoomRatio);
 
     cairo_status_t state = cairo_surface_status(this->surface);
     if (state != CAIRO_STATUS_SUCCESS) {

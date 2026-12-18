@@ -25,8 +25,12 @@ auto exportImg(Document* doc, fs::path output, const char* range, const char* la
 
     ExportGraphicsFormat format = EXPORT_GRAPHICS_PNG;
 
-    if (output.extension() == ".svg") {
+    if (const auto ext = output.extension(); ext == ".svg") {
         format = EXPORT_GRAPHICS_SVG;
+    } else if (ext == ".jpg" || ext == ".jpeg") {
+        format = EXPORT_GRAPHICS_JPG;
+    } else if (ext == ".gif") {
+        format = EXPORT_GRAPHICS_GIF;
     }
 
     PageRangeVector exportRange;
@@ -40,7 +44,7 @@ auto exportImg(Document* doc, fs::path output, const char* range, const char* la
 
     ImageExport imgExport(doc, std::move(output), format, exportBackground, exportRange);
 
-    if (format == EXPORT_GRAPHICS_PNG) {
+    if (isRasterFormat(format)) {
         if (pngDpi > 0) {
             imgExport.setQualityParameter(EXPORT_QUALITY_DPI, pngDpi);
         } else if (pngWidth > 0) {

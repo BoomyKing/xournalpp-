@@ -2109,6 +2109,30 @@ void Control::exportAs() {
     job->showDialogAndRun();
 }
 
+void Control::exportCurrentPage() {
+    this->clearSelectionEndText();
+    auto* job = new CustomExportJob(this, true);
+    job->showDialogAndRun();
+}
+
+void Control::copyPageAsImage() {
+    this->clearSelectionEndText();
+    // like a 150 dpi picture
+    constexpr double ZOOM = 150.0 / Util::DPI_NORMALIZATION_FACTOR;
+    cairo_surface_t* surface = ImageExport::renderPage(this->doc, getCurrentPageNo(), ZOOM);
+    if (!surface) {
+        XojMsgBox::showErrorToUser(getGtkWindow(), _("Could not copy the page"));
+        return;
+    }
+    GdkPixbuf* pixbuf = gdk_pixbuf_get_from_surface(surface, 0, 0, cairo_image_surface_get_width(surface),
+                                                    cairo_image_surface_get_height(surface));
+    cairo_surface_destroy(surface);
+    if (pixbuf) {
+        gtk_clipboard_set_image(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), pixbuf);
+        g_object_unref(pixbuf);
+    }
+}
+
 void Control::save(std::function<void(bool)> callback) { saveImpl(false, std::move(callback)); }
 
 void Control::saveAs(std::function<void(bool)> callback) { saveImpl(true, std::move(callback)); }

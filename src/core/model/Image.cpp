@@ -438,10 +438,21 @@ auto Image::getImage() const -> cairo_surface_t* {
         g_warning("%s", opt->c_str());
     }
     if (framesReady()) {
-        return this->anim->frames[std::min(this->currentFrame.load(), this->anim->frames.size() - 1)];
+        const long exported = this->exportFrame.load();
+        const size_t frame = exported >= 0 ? static_cast<size_t>(exported) : this->currentFrame.load();
+        return this->anim->frames[std::min(frame, this->anim->frames.size() - 1)];
     }
     return this->image;
 }
+
+auto Image::getFrameDelays() const -> std::vector<int> {
+    if (!framesReady()) {
+        return {};
+    }
+    return this->anim->delays;
+}
+
+void Image::setExportFrame(long frame) const { this->exportFrame = frame; }
 
 void Image::scale(double x0, double y0, double fx, double fy, double rotation,
                   bool) {  // line width scaling option is not used

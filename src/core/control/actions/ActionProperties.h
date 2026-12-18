@@ -114,6 +114,14 @@ struct ActionProperties<Action::EXPORT_AS> {
     static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->exportAs(); }
 };
 template <>
+struct ActionProperties<Action::EXPORT_CURRENT_PAGE> {
+    static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->exportCurrentPage(); }
+};
+template <>
+struct ActionProperties<Action::COPY_PAGE_AS_IMAGE> {
+    static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->copyPageAsImage(); }
+};
+template <>
 struct ActionProperties<Action::PRINT> {
     static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->print(); }
 };

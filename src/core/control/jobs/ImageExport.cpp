@@ -1,15 +1,20 @@
 #include "ImageExport.h"
 
+#include <algorithm>  // for min, max, sort
 #include <cmath>    // for round
 #include <cstddef>  // for size_t
 #include <memory>   // for __shared_ptr_access, allocat...
 #include <utility>  // for move
 #include <vector>   // for vector
 
-#include <cairo-svg.h>  // for cairo_svg_surface_create
+#include <cairo-svg.h>          // for cairo_svg_surface_create
+#include <gdk-pixbuf/gdk-pixbuf.h>  // for gdk_pixbuf_save
 
 #include "control/jobs/BaseExportJob.h"  // for EXPORT_BACKGROUND_NONE, EXPO...
 #include "model/Document.h"              // for Document
+#include "model/Element.h"               // for ELEMENT_IMAGE
+#include "model/Image.h"                 // for Image
+#include "model/Layer.h"                 // for Layer
 #include "model/PageRef.h"               // for PageRef
 #include "model/PageType.h"              // for PageType
 #include "model/XojPage.h"               // for XojPage
@@ -22,9 +27,23 @@
 #include "view/View.h"
 #include "view/background/BackgroundView.h"
 
+#include "GifWriter.h"         // for GifWriter
 #include "ProgressListener.h"  // for ProgressListener
 
 using std::string;
+
+namespace {
+/// Cairo can't make images larger than this (px)
+constexpr double MAX_IMAGE_SIDE = 32000;
+/// An exported animation lasts at most this long (ms)...
+constexpr int64_t MAX_ANIMATION_DURATION = 30000;
+/// ...with at most this many frames, at least this far apart (ms)
+constexpr size_t MAX_ANIMATION_FRAMES = 600;
+constexpr int64_t MIN_FRAME_DELAY = 20;
+/// How long to wait for the frames of a GIF that is still being decoded (ms)
+constexpr int DECODE_WAIT = 15000;
+constexpr int JPEG_QUALITY = 92;
+}  // namespace
 
 
 ImageExport::ImageExport(Document* doc, fs::path file, ExportGraphicsFormat format,
@@ -60,6 +79,40 @@ void ImageExport::setLayerRange(const char* rangeStr) {
     }
 }
 
+auto ImageExport::renderPage(Document* doc, size_t pageNo, double zoom) -> cairo_surface_t* {
+    std::shared_lock<Document> lock(*doc);
+    if (pageNo >= doc->getPageCount()) {
+        return nullptr;
+    }
+    ConstPageRef page = doc->getPage(pageNo);
+    const double width = page->getWidth(), height = page->getHeight();
+    zoom = std::min({zoom, MAX_IMAGE_SIDE / width, MAX_IMAGE_SIDE / height});
+    cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, static_cast<int>(std::round(width * zoom)),
+                                                          static_cast<int>(std::round(height * zoom)));
+    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(surface);
+        return nullptr;
+    }
+    cairo_t* cr = cairo_create(surface);
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_paint(cr);
+    cairo_scale(cr, zoom, zoom);
+    if (page->getBackgroundType().isPdfPage()) {
+        if (XojPdfPageSPtr pdfPage = doc->getPdfPage(page->getPdfPageNr())) {
+            pdfPage->render(cr);
+        }
+    }
+    xoj::view::BackgroundFlags flags;
+    flags.showPDF = xoj::view::HIDE_PDF_BACKGROUND;  // drawn above
+    flags.showImage = xoj::view::SHOW_IMAGE_BACKGROUND;
+    flags.showRuling = xoj::view::SHOW_RULING_BACKGROUND;
+    DocumentView view;
+    view.drawPage(page, cr, true /* dont render eraseable */, flags);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    return surface;
+}
+
 /**
  * @brief Get the last error message
  * @return The last error message to show to the user
@@ -81,6 +134,12 @@ auto ImageExport::getLastErrorMsg() const -> string { return lastError; }
 auto ImageExport::createSurface(double width, double height, size_t id, double zoomRatio) -> double {
     switch (this->format) {
         case EXPORT_GRAPHICS_PNG:
+        case EXPORT_GRAPHICS_JPG:
+        case EXPORT_GRAPHICS_GIF:
+            if (this->qualityParameter.getQualityCriterion() == EXPORT_QUALITY_DPI) {
+                // (very long endless pages)
+                zoomRatio = std::min({zoomRatio, MAX_IMAGE_SIDE / width, MAX_IMAGE_SIDE / height});
+            }
             switch (this->qualityParameter.getQualityCriterion()) {
                 case EXPORT_QUALITY_WIDTH:
                     zoomRatio = ((double)this->qualityParameter.getValue()) / width;
@@ -119,14 +178,43 @@ auto ImageExport::freeSurface(size_t id) -> bool {
     cairo_destroy(this->cr);
 
     cairo_status_t status = CAIRO_STATUS_SUCCESS;
+    bool ok = true;
+    auto filepath = getFilenameWithNumber(id);
     if (format == EXPORT_GRAPHICS_PNG) {
-        auto filepath = getFilenameWithNumber(id);
         status = cairo_surface_write_to_png(surface, char_cast(filepath.u8string().c_str()));
+    } else if (format == EXPORT_GRAPHICS_JPG) {
+        // JPEG has no transparency: put the page on white
+        const int w = cairo_image_surface_get_width(surface), h = cairo_image_surface_get_height(surface);
+        cairo_surface_t* flat = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+        cairo_t* fcr = cairo_create(flat);
+        cairo_set_source_rgb(fcr, 1, 1, 1);
+        cairo_paint(fcr);
+        cairo_set_source_surface(fcr, surface, 0, 0);
+        cairo_paint(fcr);
+        cairo_destroy(fcr);
+        GdkPixbuf* pixbuf = gdk_pixbuf_get_from_surface(flat, 0, 0, w, h);
+        cairo_surface_destroy(flat);
+        GError* err = nullptr;
+        const std::string quality = std::to_string(JPEG_QUALITY);
+        ok = pixbuf && gdk_pixbuf_save(pixbuf, char_cast(filepath.u8string().c_str()), "jpeg", &err, "quality",
+                                       quality.c_str(), nullptr);
+        if (err) {
+            g_warning("Could not save JPEG: %s", err->message);
+            g_error_free(err);
+        }
+        if (pixbuf) {
+            g_object_unref(pixbuf);
+        }
+    } else if (format == EXPORT_GRAPHICS_GIF && !gifWritten) {
+        cairo_surface_flush(surface);
+        GifWriter gif(filepath, cairo_image_surface_get_width(surface), cairo_image_surface_get_height(surface));
+        ok = gif.addFrame(cairo_image_surface_get_data(surface), cairo_image_surface_get_stride(surface), 0) &&
+             gif.finish();
     }
+    gifWritten = false;
     cairo_surface_destroy(surface);
 
-    // we ignore this problem
-    return status == CAIRO_STATUS_SUCCESS;
+    return ok && status == CAIRO_STATUS_SUCCESS;
 }
 
 /**
@@ -170,31 +258,64 @@ void ImageExport::exportImagePage(size_t pageId, size_t id, double zoomRatio, Ex
         return;
     }
 
-    if (page->getBackgroundType().isPdfPage() && (exportBackground != EXPORT_BACKGROUND_NONE)) {
-        // Handle the pdf page separately, to call renderForPrinting for better quality.
-        auto pgNo = page->getPdfPageNr();
-        XojPdfPageSPtr popplerPage = doc->getPdfPage(pgNo);
-        if (!popplerPage) {
-            this->lastError = _("Error while exporting the pdf background: I cannot find the pdf page number ");
-            this->lastError += std::to_string(pgNo);
-        } else if (format == EXPORT_GRAPHICS_PNG) {
-            popplerPage->render(cr);
+    auto drawPage = [&]() {
+        if (page->getBackgroundType().isPdfPage() && (exportBackground != EXPORT_BACKGROUND_NONE)) {
+            // Handle the pdf page separately, to call renderForPrinting for better quality.
+            auto pgNo = page->getPdfPageNr();
+            XojPdfPageSPtr popplerPage = doc->getPdfPage(pgNo);
+            if (!popplerPage) {
+                this->lastError = _("Error while exporting the pdf background: I cannot find the pdf page number ");
+                this->lastError += std::to_string(pgNo);
+            } else if (isRasterFormat(format)) {
+                popplerPage->render(cr);
+            } else {
+                popplerPage->renderForPrinting(cr);
+            }
+        }
+
+        xoj::view::BackgroundFlags flags;
+        flags.showPDF = xoj::view::HIDE_PDF_BACKGROUND;  // Already exported (if any)
+        flags.showImage = exportBackground == EXPORT_BACKGROUND_NONE ? xoj::view::HIDE_IMAGE_BACKGROUND :
+                                                                       xoj::view::SHOW_IMAGE_BACKGROUND;
+        flags.showRuling = exportBackground <= EXPORT_BACKGROUND_UNRULED ? xoj::view::HIDE_RULING_BACKGROUND :
+                                                                           xoj::view::SHOW_RULING_BACKGROUND;
+
+        if (layerRange) {
+            view.drawLayersOfPage(*layerRange, page, this->cr, true /* dont render eraseable */, flags);
         } else {
-            popplerPage->renderForPrinting(cr);
+            view.drawPage(page, this->cr, true /* dont render eraseable */, flags);
+        }
+    };
+
+    std::vector<const Image*> animated;
+    if (format == EXPORT_GRAPHICS_GIF) {
+        for (const Layer* layer: page->getLayersView()) {
+            if (!layer->isVisible()) {
+                continue;
+            }
+            for (const Element* e: layer->getElementsView()) {
+                if (e->getType() != ELEMENT_IMAGE) {
+                    continue;
+                }
+                const auto* img = static_cast<const Image*>(e);
+                if (!img->isGif()) {
+                    continue;
+                }
+                img->getImage();  // starts decoding its frames, if it hasn't been drawn yet
+                for (int waited = 0; img->isDecoding() && waited < DECODE_WAIT; waited += 50) {
+                    g_usleep(50000);
+                }
+                if (img->getFrameDelays().size() > 1) {
+                    animated.push_back(img);
+                }
+            }
         }
     }
 
-    xoj::view::BackgroundFlags flags;
-    flags.showPDF = xoj::view::HIDE_PDF_BACKGROUND;  // Already exported (if any)
-    flags.showImage = exportBackground == EXPORT_BACKGROUND_NONE ? xoj::view::HIDE_IMAGE_BACKGROUND :
-                                                                   xoj::view::SHOW_IMAGE_BACKGROUND;
-    flags.showRuling = exportBackground <= EXPORT_BACKGROUND_UNRULED ? xoj::view::HIDE_RULING_BACKGROUND :
-                                                                       xoj::view::SHOW_RULING_BACKGROUND;
-
-    if (layerRange) {
-        view.drawLayersOfPage(*layerRange, page, this->cr, true /* dont render eraseable */, flags);
+    if (!animated.empty()) {
+        gifWritten = exportAnimatedGif(animated, drawPage, id);
     } else {
-        view.drawPage(page, this->cr, true /* dont render eraseable */, flags);
+        drawPage();
     }
 
     if (!freeSurface(id)) {
@@ -202,6 +323,104 @@ void ImageExport::exportImagePage(size_t pageId, size_t id, double zoomRatio, Ex
         this->lastError = _("Error save image #2");
         return;
     }
+}
+
+auto ImageExport::exportAnimatedGif(const std::vector<const Image*>& images, const std::function<void()>& drawPage,
+                                    size_t id) -> bool {
+    // the times at which any of the animations shows a new frame, during one loop of the longest one
+    struct Animation {
+        const Image* image;
+        std::vector<int> delays;
+        int64_t duration = 0;
+    };
+    std::vector<Animation> animations;
+    int64_t total = 0;
+    for (const Image* img: images) {
+        Animation a{img, img->getFrameDelays()};
+        for (int d: a.delays) {
+            a.duration += std::max(d, 1);
+        }
+        total = std::max(total, a.duration);
+        animations.push_back(std::move(a));
+    }
+    total = std::min(total, MAX_ANIMATION_DURATION);
+
+    std::vector<int64_t> times;
+    for (const Animation& a: animations) {
+        for (int64_t t = 0; t < total;) {
+            for (int d: a.delays) {
+                if (t >= total) {
+                    break;
+                }
+                times.push_back(t);
+                t += std::max(d, 1);
+            }
+        }
+    }
+    std::sort(times.begin(), times.end());
+    std::vector<int64_t> frameTimes;
+    for (int64_t t: times) {
+        if (frameTimes.empty() || t - frameTimes.back() >= MIN_FRAME_DELAY) {
+            frameTimes.push_back(t);
+        }
+    }
+    if (frameTimes.size() > MAX_ANIMATION_FRAMES) {
+        frameTimes.clear();
+        for (size_t i = 0; i < MAX_ANIMATION_FRAMES; i++) {
+            frameTimes.push_back(total * static_cast<int64_t>(i) / static_cast<int64_t>(MAX_ANIMATION_FRAMES));
+        }
+    }
+
+    auto frameAt = [](const Animation& a, int64_t t) -> long {
+        t %= a.duration;
+        for (size_t f = 0; f < a.delays.size(); f++) {
+            const int64_t d = std::max(a.delays[f], 1);
+            if (t < d) {
+                return static_cast<long>(f);
+            }
+            t -= d;
+        }
+        return static_cast<long>(a.delays.size()) - 1;
+    };
+
+    // after the first frame, only the animated images (and what is around them) need drawing again
+    std::vector<xoj::util::Rectangle<double>> areas;
+    for (const Image* img: images) {
+        areas.emplace_back(img->boundingRect());
+    }
+
+    const int w = cairo_image_surface_get_width(this->surface), h = cairo_image_surface_get_height(this->surface);
+    GifWriter gif(getFilenameWithNumber(id), w, h);
+    bool ok = true;
+    for (size_t i = 0; i < frameTimes.size() && ok; i++) {
+        for (const Animation& a: animations) {
+            a.image->setExportFrame(frameAt(a, frameTimes[i]));
+        }
+        cairo_save(this->cr);
+        if (i > 0) {
+            for (const auto& r: areas) {
+                cairo_rectangle(this->cr, r.x - 1, r.y - 1, r.width + 2, r.height + 2);
+            }
+            cairo_clip(this->cr);
+            cairo_set_operator(this->cr, CAIRO_OPERATOR_CLEAR);
+            cairo_paint(this->cr);
+            cairo_set_operator(this->cr, CAIRO_OPERATOR_OVER);
+        }
+        drawPage();
+        cairo_restore(this->cr);
+        cairo_surface_flush(this->surface);
+        const int64_t next = i + 1 < frameTimes.size() ? frameTimes[i + 1] : total;
+        ok = gif.addFrame(cairo_image_surface_get_data(this->surface), cairo_image_surface_get_stride(this->surface),
+                          static_cast<int>(next - frameTimes[i]));
+    }
+    for (const Animation& a: animations) {
+        a.image->setExportFrame(-1);
+    }
+    ok = ok && gif.finish();
+    if (!ok) {
+        this->lastError = _("Error saving the GIF: ") + gif.getError();
+    }
+    return true;  // written (or failed, see lastError)
 }
 
 /**
@@ -230,7 +449,7 @@ void ImageExport::exportGraphics(ProgressListener* stateListener) {
      * Compute the zoomRatio only once if using DPI as a PNG quality criterion
      */
     double zoomRatio = 1.0;
-    if ((this->format == EXPORT_GRAPHICS_PNG) && (this->qualityParameter.getQualityCriterion() == EXPORT_QUALITY_DPI)) {
+    if (isRasterFormat(this->format) && (this->qualityParameter.getQualityCriterion() == EXPORT_QUALITY_DPI)) {
         zoomRatio = ((double)this->qualityParameter.getValue()) / Util::DPI_NORMALIZATION_FACTOR;
     }
 

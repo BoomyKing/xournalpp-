@@ -648,7 +648,7 @@ auto XournalMain::run(int argc, char** argv) -> int {
                     "create-img", 'i', G_OPTION_FLAG_IN_MAIN, G_OPTION_ARG_FILENAME, &app_data.imgFilename,
                     _("Export FILE as image files (one per page)\n"
                       "                                       Guess the output format from the extension of IMGFILE\n"
-                      "                                       Supported formats: .png, .svg"),
+                      "                                       Supported formats: .png, .jpg, .gif, .svg"),
                     "IMGFILE"},
             GOptionEntry{
                     "export-no-background", 0, 0, G_OPTION_ARG_NONE, &app_data.exportNoBackground,

@@ -117,6 +117,10 @@ public:
     void print();
     void exportAsPdf();
     void exportAs();
+    /// Exports the current page as PDF, PNG, JPEG, GIF (animated if it has animations) or SVG
+    void exportCurrentPage();
+    /// Copies the current page to the clipboard as a picture
+    void copyPageAsImage();
     void quit(bool allowCancel = true);
 
     /**

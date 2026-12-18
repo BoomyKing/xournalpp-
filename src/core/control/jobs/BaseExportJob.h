@@ -59,6 +59,9 @@ private:
 protected:
     fs::path filepath;
 
+    /// Added to the suggested file name (e.g. " - page 3")
+    std::string fileNameSuffix;
+
     /**
      * Error message to show to the user
      */

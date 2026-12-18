@@ -24,20 +24,33 @@
 #include "XournalScheduler.h"
 
 
-CustomExportJob::CustomExportJob(Control* control): BaseExportJob(control, _("Custom Export")) {
+CustomExportJob::CustomExportJob(Control* control, bool currentPageOnly):
+        BaseExportJob(control, _("Custom Export")), currentPageOnly(currentPageOnly) {
     // Supported filters
     filters.insert({_("PDF files"), ExportType(".pdf", "application/pdf")});
     filters.insert({_("PNG graphics"), ExportType(".png", "image/png")});
+    filters.insert({_("JPEG images"), ExportType(".jpg", "image/jpeg")});
+    filters.insert({_("GIF images (animated if the page has animations)"), ExportType(".gif", "image/gif")});
     filters.insert({_("SVG graphics"), ExportType(".svg", "image/svg+xml")});
-    filters.insert({_("Xournal (Compatibility)"), ExportType(".xoj", "application/x-xojpp")});
+    if (currentPageOnly) {
+        defaultFilter = _("PNG graphics");
+        fileNameSuffix = FS(_F(" - page {1}") % (control->getCurrentPageNo() + 1));
+    } else {
+        filters.insert({_("Xournal (Compatibility)"), ExportType(".xoj", "application/x-xojpp")});
+        defaultFilter = _("PDF files");
+    }
 }
 
 CustomExportJob::~CustomExportJob() = default;
 
 void CustomExportJob::addFilterToDialog(GtkFileChooser* dialog) {
+    // The first filter is the one selected at first
+    addFileFilterToDialog(dialog, defaultFilter, filters.at(defaultFilter).mimeType);
     // Runs on every filter inside the filters map
     for (auto& filter: filters) {
-        addFileFilterToDialog(dialog, filter.first, filter.second.mimeType);
+        if (filter.first != defaultFilter) {
+            addFileFilterToDialog(dialog, filter.first, filter.second.mimeType);
+        }
     }
 }
 
@@ -66,6 +79,10 @@ void CustomExportJob::showDialogAndRun() {
                 job->format = EXPORT_GRAPHICS_SVG;
             } else if (ext == ".png") {
                 job->format = EXPORT_GRAPHICS_PNG;
+            } else if (ext == ".jpg" || ext == ".jpeg") {
+                job->format = EXPORT_GRAPHICS_JPG;
+            } else if (ext == ".gif") {
+                job->format = EXPORT_GRAPHICS_GIF;
             } else {
                 g_warning("Unknown extension");
             }
@@ -74,6 +91,7 @@ void CustomExportJob::showDialogAndRun() {
             xoj::popup::PopupWindowWrapper<xoj::popup::ExportDialog> popup(
                     ctrl->getGladeSearchPath(), job->format, ctrl->getCurrentPageNo() + 1,
                     ctrl->getDocument()->getPageCount(), !ctrl->getDocument()->getPdfFilepath().empty(),
+                    job->currentPageOnly,
                     [job](const xoj::popup::ExportDialog& dialog) {
                         if (dialog.isConfirmed()) {
                             job->exportRange = dialog.getRange();
@@ -81,7 +99,7 @@ void CustomExportJob::showDialogAndRun() {
                             job->exportBackground = dialog.getBackgroundType();
                             job->pdfExportBackend = dialog.getPdfExportBackend();
 
-                            if (job->format == EXPORT_GRAPHICS_PNG) {
+                            if (isRasterFormat(job->format)) {
                                 job->pngQualityParameter = dialog.getPngQualityParameter();
                             }
 
@@ -110,7 +128,7 @@ void CustomExportJob::showDialogAndRun() {
  */
 void CustomExportJob::exportGraphics() {
     ImageExport imgExport(control->getDocument(), filepath, format, exportBackground, exportRange);
-    if (format == EXPORT_GRAPHICS_PNG) {
+    if (isRasterFormat(format)) {
         imgExport.setQualityParameter(pngQualityParameter);
     }
     imgExport.exportGraphics(control);

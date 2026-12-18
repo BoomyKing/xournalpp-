@@ -11,7 +11,9 @@
 
 #pragma once
 
-#include <cstddef>  // for size_t
+#include <cstddef>     // for size_t
+#include <functional>  // for function
+#include <vector>      // for vector
 #include <string>   // for string
 
 #include <cairo.h>  // for cairo_surface_t, cairo_t
@@ -25,7 +27,19 @@ class Document;
 class ProgressListener;
 class DocumentView;
 
-enum ExportGraphicsFormat { EXPORT_GRAPHICS_UNDEFINED, EXPORT_GRAPHICS_PDF, EXPORT_GRAPHICS_PNG, EXPORT_GRAPHICS_SVG };
+enum ExportGraphicsFormat {
+    EXPORT_GRAPHICS_UNDEFINED,
+    EXPORT_GRAPHICS_PDF,
+    EXPORT_GRAPHICS_PNG,
+    EXPORT_GRAPHICS_SVG,
+    EXPORT_GRAPHICS_JPG,
+    EXPORT_GRAPHICS_GIF  ///< animated if the page has animated GIFs on it
+};
+
+/// Whether the format is a raster image (rendered at a resolution)
+inline bool isRasterFormat(ExportGraphicsFormat f) {
+    return f == EXPORT_GRAPHICS_PNG || f == EXPORT_GRAPHICS_JPG || f == EXPORT_GRAPHICS_GIF;
+}
 
 /**
  * @brief List of available criterion for determining a PNG export quality.
@@ -65,6 +79,8 @@ private:
 /**
  * @brief A class handling export as images
  */
+class Image;
+
 class ImageExport {
 public:
     ImageExport(Document* doc, fs::path file, ExportGraphicsFormat format, ExportBackgroundType exportBackground,
@@ -96,6 +112,13 @@ public:
      * @param value The target value of this criterion
      */
     void setQualityParameter(ExportQualityCriterion criterion, int value);
+
+    /**
+     * @brief Renders a page (with its background, on white) into a new image surface
+     * @param zoom pixels per point (made smaller for pages too large for an image)
+     * @return the surface (to be destroyed by the caller), or nullptr
+     */
+    static cairo_surface_t* renderPage(Document* doc, size_t pageNo, double zoom);
 
     /**
      * @brief Select layers to export by parsing str
@@ -141,6 +164,14 @@ private:
      */
     void exportImagePage(size_t pageId, size_t id, double zoomRatio, ExportGraphicsFormat format, DocumentView& view);
 
+    /**
+     * @brief Export a page with animated GIFs on it as an animated GIF (one loop of the longest animation)
+     * @param images The animated images on the page
+     * @param drawPage Draws the page on this->cr
+     * @return whether the file was written (errors are in lastError)
+     */
+    bool exportAnimatedGif(const std::vector<const Image*>& images, const std::function<void()>& drawPage, size_t id);
+
     static constexpr size_t SINGLE_PAGE = size_t(-1);
 
 public:
@@ -178,6 +209,9 @@ public:
      * @brief The export quality parameters, used if format==EXPORT_GRAPHICS_PNG
      */
     RasterImageQualityParameter qualityParameter = RasterImageQualityParameter();
+
+    /// Whether the GIF of the page being exported has already been written (an animation)
+    bool gifWritten = false;
 
     /**
      * Export surface

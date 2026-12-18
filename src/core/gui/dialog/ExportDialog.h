@@ -28,8 +28,9 @@ class GladeSearchpath;
 namespace xoj::popup {
 class ExportDialog {
 public:
+    /// @param currentPageOnly Export the current page, without choosing a range
     ExportDialog(GladeSearchpath* gladeSearchPath, ExportGraphicsFormat format, size_t currentPage, size_t pageCount,
-                 bool hasPdfBackground, std::function<void(const ExportDialog&)> callbackFun);
+                 bool hasPdfBackground, bool currentPageOnly, std::function<void(const ExportDialog&)> callbackFun);
     ~ExportDialog();
 
 public:

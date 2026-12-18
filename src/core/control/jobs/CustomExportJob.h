@@ -26,7 +26,8 @@ class Control;
 
 class CustomExportJob: public BaseExportJob {
 public:
-    CustomExportJob(Control* control);
+    /// @param currentPageOnly Export just the current page (as PDF, PNG, JPEG, GIF or SVG), without asking for a range
+    CustomExportJob(Control* control, bool currentPageOnly = false);
 
 protected:
     ~CustomExportJob() override;
@@ -64,6 +65,10 @@ private:
      * Export graphics format
      */
     ExportGraphicsFormat format = EXPORT_GRAPHICS_UNDEFINED;
+
+    bool currentPageOnly = false;
+    /// The file type selected when the file chooser opens
+    std::string defaultFilter;
 
     /**
      * XOJ Export, else PNG Export

@@ -58,6 +58,12 @@ void BaseExportJob::showFileChooser(std::function<void()> onFileSelected, std::f
     suggestedPath /=
             doc->createSaveFilename(Document::PDF, settings->getDefaultSaveName(), settings->getDefaultPdfExportName());
     doc->unlock_shared();
+    if (!fileNameSuffix.empty()) {
+        auto ext = suggestedPath.extension();
+        suggestedPath.replace_extension();
+        suggestedPath += fileNameSuffix;
+        suggestedPath += ext;
+    }
 
     auto pathValidation = [job = this](fs::path& p, const char* filterName) {
         job->setExtensionFromFilter(p, filterName);

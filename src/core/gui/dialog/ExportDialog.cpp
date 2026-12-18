@@ -10,6 +10,7 @@
 #include "gui/Builder.h"
 #include "util/ElementRange.h"  // for parse, PageRangeVector
 #include "util/gtk4_helper.h"
+#include "util/i18n.h"  // for FS, _F
 
 class GladeSearchpath;
 
@@ -19,7 +20,7 @@ constexpr auto UI_DIALOG_NAME = "exportDialog";
 using namespace xoj::popup;
 
 ExportDialog::ExportDialog(GladeSearchpath* gladeSearchPath, ExportGraphicsFormat format, size_t currentPage,
-                           size_t pageCount, bool hasPdfBackground,
+                           size_t pageCount, bool hasPdfBackground, bool currentPageOnly,
                            std::function<void(const ExportDialog&)> callbackFun):
         currentPage(currentPage), pageCount(pageCount), builder(gladeSearchPath, UI_FILE), callbackFun(callbackFun) {
     window.reset(GTK_WINDOW(builder.get(UI_DIALOG_NAME)));
@@ -49,13 +50,26 @@ ExportDialog::ExportDialog(GladeSearchpath* gladeSearchPath, ExportGraphicsForma
             // No need for backend selection if no pdf background is present.
             gtk_widget_set_sensitive(builder.get("boxPdfBackend"), false);
         }
-    } else if (format == EXPORT_GRAPHICS_PNG) {
+    } else if (isRasterFormat(format)) {
         gtk_widget_hide(builder.get("cbProgressiveMode"));
         gtk_widget_hide(builder.get("boxPdfBackend"));
+        if (format == EXPORT_GRAPHICS_GIF) {
+            // an animation has many frames: a lighter default resolution
+            gtk_adjustment_set_value(GTK_ADJUSTMENT(builder.get<GObject>("adjustmentDpi")), 150);
+        }
     } else {  // (format == EXPORT_GRAPHICS_SVG)
         removeQualitySetting();
         gtk_widget_hide(builder.get("cbProgressiveMode"));
         gtk_widget_hide(builder.get("boxPdfBackend"));
+    }
+
+    if (currentPageOnly) {
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(builder.get("rdRangeCurrent")), true);
+        for (const char* id: {"label4", "rdRangeAll", "rdRangeCurrent", "rdRangePages", "txtPages", "label5",
+                               "lbAllPagesInfo", "lbCurrentPage"}) {
+            gtk_widget_hide(builder.get(id));
+        }
+        gtk_window_set_title(window.get(), FS(_F("Export Page {1}") % currentPage).c_str());
     }
 
     // rdRangePages toggled signal handler

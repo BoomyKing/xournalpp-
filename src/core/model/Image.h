@@ -121,6 +121,12 @@ public:
     /// Milliseconds until the next frame of an animated image is due
     int msUntilNextFrame(int64_t now) const;
 
+    /// How long each frame of an animated GIF is shown (ms); empty if it isn't one (or its frames aren't ready)
+    std::vector<int> getFrameDelays() const;
+    /// Draws this frame instead of the current one (for exporting an animation, without touching the playback);
+    /// -1 to draw the current one again
+    void setExportFrame(long frame) const;
+
     /**
      * Animations with states: an animated GIF can have named states (parts of its frames), with a row of buttons
      * drawn under it, one per state. Tapping a button animates to that state: a transformation state plays to its
@@ -186,6 +192,8 @@ private:
     mutable std::shared_ptr<AnimationFrames> anim;
     /// The frame drawn now (set by advanceAnimation() in the main thread, read while rendering)
     mutable std::atomic<size_t> currentFrame{0};
+    /// The frame drawn while exporting (-1: the current one)
+    mutable std::atomic<long> exportFrame{-1};
 
     std::vector<AnimationState> states;
     double controlsPart = 0;

@@ -1679,6 +1679,15 @@ local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 
 --- Formats a key value (a range end, a crossing) with up to 4 significant digits: 1.8, 0.6, 51, 0.3333.
 function M.formatKey(v)
+  -- a simple fraction below 1 that has no short decimal (1/9 rather than 0.1111, 2/3 rather than 0.6667)
+  if v ~= 0 and abs(v) < 1 and abs(v * 1000 - floor(v * 1000 + 0.5)) > 1e-6 * math.max(1, abs(v * 1000)) then
+    for q = 3, 12 do
+      local p = floor(v * q + 0.5)
+      if p ~= 0 and abs(v - p / q) <= 1e-6 * math.max(1, abs(v)) then
+        return (p < 0 and "-" or "") .. tostring(abs(p)) .. "/" .. tostring(q)
+      end
+    end
+  end
   local s = string.format("%.4g", v)
   if s:find("e") then
     local mant, ex = s:match("^(.-)e(.*)$")

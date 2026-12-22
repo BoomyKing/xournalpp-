@@ -583,7 +583,7 @@ end
 local REPLACEMENTS = {
   { "−", "-" }, { "–", "-" }, { "—", "-" }, { "·", "*" }, { "⋅", "*" }, { "×", "*" }, { "÷", "/" },
   { "²", "^2" }, { "³", "^3" }, { "π", "pi" }, { "≤", "<=" }, { "≥", ">=" }, { "⩽", "<=" }, { "⩾", ">=" },
-  { "∈", " in " }, { "\u{00A0}", " " }, { "∫", " integral" }, { "′", "'" }, { "’", "'" },
+  { "∈", " in " }, { "\u{00A0}", " " }, { "∫", " integral" }, { "ϵ", "ε" }, { "ɛ", "ε" }, { "ϱ", "ρ" }, { "′", "'" }, { "’", "'" },
 }
 -- Greek letters that can be variables or function names (ω, θ, α ...). π stays the constant pi, and Δ is
 -- kept for steps (Δx = 1). Inside the plugin each becomes a plain name, _g<code point> (ω -> _g969), and

@@ -601,6 +601,7 @@ for _, cp in pairs(M.GREEK) do GREEK_CHARS[utf8.char(cp)] = cp end
 --- "_g969" -> "ω": names inside the plugin back to the letters the user wrote.
 function M.display(s)
   if type(s) ~= "string" then return s end
+  s = s:gsub("_g(%d+)_(%d+)", function(cp, digits) return utf8.char(tonumber(cp)) .. digits end)
   return (s:gsub("_g(%d+)", function(cp) return utf8.char(tonumber(cp)) end))
 end
 
@@ -609,9 +610,11 @@ function M.normalize(text)
     text = text:gsub(r[1], r[2])
   end
   -- (spaces around it, so 0.92ω and ωt are read as multiplications)
-  text = text:gsub(utf8.charpattern, function(ch)
+  -- (a Greek letter with digits right after it, like ε0, is one name: ε₀)
+  text = text:gsub("(" .. utf8.charpattern .. ")(%d*)", function(ch, digits)
     local cp = GREEK_CHARS[ch]
-    return cp and (" _g" .. cp .. " ") or ch
+    if not cp then return ch .. digits end
+    return " _g" .. cp .. (digits ~= "" and ("_" .. digits) or "") .. " "
   end)
   -- d/dx(...) is the derivative of what's in the brackets
   text = text:gsub("d%s*/%s*d%s*[%a_][%w_]*%s*(%()", " derivative%1")
@@ -827,11 +830,85 @@ end
 local parseFormulaRaw
 local rewriteDifferentials
 
+-- Whether the name found at position at (ending before after) in str stands on its own: not the end of a longer
+-- name, and not the exponent of a number like 1e5 or 8.85e-12 (but 2R and 3e are a number times a name).
+local function standsAlone(str, at, id, after)
+  local before = at > 1 and str:sub(at - 1, at - 1) or " "
+  if before:match("[%a_]") then return false end
+  if before:match("[%d%.]") and id:match("^[eE]%d*$") and (#id > 1 or str:match("^[%+%-]?%d", after)) then
+    return false
+  end
+  return true
+end
+
+-- Constants: a line like  R = 0.1  or  k = 1/(4π ε0)  whose name is used in the other formulas is a constant, not a
+-- graph: its value is put in wherever the name is used (in formulas and ranges like 0 <= r <= 3R). Constants can
+-- use constants written before or after them.
+local function substituteConstants(text)
+  local lines = splitLines(text)
+  local candidates, order = {}, {}
+  for li, line in ipairs(lines) do
+    local parts = splitParts(line)
+    if #parts == 1 then
+      local nm, rhs = trim(parts[1]):match("^([%a_][%w_]*)%s*=%s*(.+)$")
+      if nm and not rhs:find("[<>=]") then
+        candidates[nm] = { line = li, rhs = rhs }
+        order[#order + 1] = nm
+      end
+    end
+  end
+  if #order == 0 then return text end
+  -- only names used somewhere else (bare, not called like f(x)) are constants
+  local function usedElsewhere(nm, skipLine)
+    for li, line in ipairs(lines) do
+      if li ~= skipLine then
+        for at, id, after in line:gmatch("()([%a_][%w_]*)()") do
+          if id == nm and standsAlone(line, at, id, after) and not line:match("^%s*%(", after) then return true end
+        end
+      end
+    end
+    return false
+  end
+  local values = {}
+  local function put(expr)
+    return (expr:gsub("()([%a_][%w_]*)()", function(at, id, after)
+      if values[id] == nil or not standsAlone(expr, at, id, after) or expr:match("^%s*%(", after) then return nil end
+      return string.format("(%.17g)", values[id])
+    end))
+  end
+  local constants = {}
+  for _, nm in ipairs(order) do
+    if usedElsewhere(nm, candidates[nm].line) then constants[#constants + 1] = nm end
+  end
+  if #constants == 0 then return text end
+  local progress = true
+  while progress do
+    progress = false
+    for _, nm in ipairs(constants) do
+      if values[nm] == nil then
+        local v = M.constant(put(candidates[nm].rhs))
+        if v then
+          values[nm] = v
+          progress = true
+        end
+      end
+    end
+  end
+  local out = {}
+  for li, line in ipairs(lines) do
+    local isConstant = false
+    for _, nm in ipairs(constants) do
+      if candidates[nm].line == li and values[nm] ~= nil then isConstant = true end
+    end
+    if not isConstant then out[#out + 1] = put(line) end
+  end
+  return table.concat(out, "\n")
+end
+
 -- Replaces the bare name of a defined function with a call (E -> E(x)), except where it is called already.
 local function callBareNames(expr, defs, var)
   return (expr:gsub("()([%a_][%w_]*)('*)()", function(at, name, primes, after)
-    local before = at > 1 and expr:sub(at - 1, at - 1) or " "
-    if before:match("[%w_]") or not defs[name] then return nil end
+    if not standsAlone(expr, at, name, after) or not defs[name] then return nil end
     if expr:match("^%s*%(", after) then return nil end
     return name .. primes .. "(" .. var .. ")"
   end))
@@ -856,8 +933,9 @@ function rewriteDifferentials(text)
         local nm, lo = parseCondition(p)
         if nm and lo then lowest[nm] = math.min(lowest[nm] or lo, lo) end
       else
-        local nm, at, value = p:match("^([%a_][%w_]*)%s*%(%s*([^%a%s_][^%)]*)%)%s*=%s*([^=]+)$")
-        local a, v = nm and M.constant(at), nm and M.constant(value)
+        local nm, at, value = p:match("^([%a_][%w_]*)%s*(%b())%s*=%s*([^=]+)$")
+        local a = nm and not isCondition(at) and M.constant(at:sub(2, -2))
+        local v = a and M.constant(value)
         if a and v then
           starts[nm] = { a, v }
           parts[pi] = false
@@ -1084,7 +1162,7 @@ function parseFormulaRaw(text)
   if type(text) ~= "string" or trim(text) == "" then
     return nil, "There's no formula. Write something like  y = 100 - t^2, 0 <= t <= 64"
   end
-  text = liftRangesFromNames(M.normalize(text))
+  text = liftRangesFromNames(substituteConstants(M.normalize(text)))
   text = rewriteDifferentials(text)
 
   -- Piecewise: several lines that each have a formula and their own range, e.g.

@@ -92,6 +92,16 @@ Notes: integrals and derivatives are worked out numerically (very accurately, bu
 should be 0 can come out as 0.00006). Where a function isn't defined it counts as 0 in an
 integral. In TeX formulas, write these the plain way (no \int).
 
+CONSTANTS
+A line like  R = 0.1  whose name is used in the other formulas is a constant, not a graph. Its
+value goes wherever the name is used, also in ranges (0 <= r <= 3R) and start values. Constants
+can use each other, and Greek letters with digits are one name (ε0):
+   R = 0.1
+   ρ = 1e-6
+   ε0 = 8.85e-12
+   0 <= r <= R, E = ρ r/(3ε0)
+   R <= r <= 2R, E = ρ R^3/(3ε0 r^2)
+
 UNITS ON THE AXES
 Put the unit in square brackets after the name on the left side, or list them on a units line:
    V(x)[V] = 3x, 0 <= x <= 2          (the vertical axis is named  V [V])
@@ -148,6 +158,9 @@ CHANGES FROM THE ORIGINAL (github.com/xournalpp/xournalpp/pull/3811)
 - Replaced the luaxp parser with a small, sandboxed one with clear error messages.
 - Graph placed on the current page and selected; settings remembered; cm/mm units;
   fixed GTK warnings and a checkbox that greyed out the wrong field.
+
+NEW IN 2.20
+- Constants: R = 0.1, ρ = 1e-6, ε0 = 8.85e-12 on their own lines, used by name in formulas and ranges.
 
 NEW IN 2.19
 - Third and higher derivatives (f'''(x), f''''(x)) are accurate (they drowned in rounding errors).

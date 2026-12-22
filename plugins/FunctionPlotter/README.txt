@@ -66,6 +66,32 @@ Conditions: a <= v <= b, v > a, v < b, b >= v >= a, v in [a, b], |v| < c, |v - a
 Separate them with commas, semicolons, new lines or the word "for".
 (|v| > c isn't supported, since it would split the graph in two.)
 
+FUNCTIONS THAT USE OTHER FUNCTIONS, DERIVATIVES, INTEGRALS AND DIFFERENTIALS
+A formula can use any function defined by another formula in the same text box (or in the
+selected text boxes), including piecewise ones:
+   f(x) = sin(x), 0 <= x <= 2pi
+   g(x) = 2f(x) + 1                    (uses f)
+   g(x) = f'(x)                        (the derivative of f; f''(x) is the second one)
+   h(x) = integral(f, 0, x)            (the integral of f from 0 to x; also ∫(f, 0, x))
+   h(x) = integral(x^2 f(x), 0, x)     (any expression in the variable)
+   y = derivative(x^3)  or  y = d/dx(x^3)
+Differentials and derivatives on the left side give the function whose change that is:
+   dV = -E dx        dV/dx = -E        V' = -E        V'(x) = -E(x)
+       V is the integral of -E (E written without (x) means E(x))
+   dv = -0.5 v dt, 0 <= t <= 6         (the change uses v itself: v is solved step by step)
+The function starts at 0 at the start of the range; to start somewhere else write a start
+value on its own line:   V(0) = 100    or    v(0) = 10
+DRAW ONLY SOME OF THEM
+With "draw" (or "plot" / "show") only those functions are drawn; the others are just used by
+them, e.g. the field is written out piece by piece and only the potential is drawn:
+   0 < x < 2, E = -2500
+   2 < x < 5, E = 1000
+   dV = -E dx
+   draw V
+Notes: integrals and derivatives are worked out numerically (very accurately, but a value that
+should be 0 can come out as 0.00006). Where a function isn't defined it counts as 0 in an
+integral. In TeX formulas, write these the plain way (no \int).
+
 VALUE TABLES
 The table button (or Plugin > Value table from text box) puts a little x / y table under the
 formula. It picks the values itself: zeros, highest and lowest points, the ends of the range
@@ -114,6 +140,11 @@ CHANGES FROM THE ORIGINAL (github.com/xournalpp/xournalpp/pull/3811)
 - Replaced the luaxp parser with a small, sandboxed one with clear error messages.
 - Graph placed on the current page and selected; settings remembered; cm/mm units;
   fixed GTK warnings and a checkbox that greyed out the wrong field.
+
+NEW IN 2.17
+- Formulas can use functions defined by other formulas: f(x), f'(x), integral(f, 0, x),
+  derivative(...) / d/dx(...), and differentials like dV = -E dx or dv = -k v dt.
+- "draw V" lines choose which functions are drawn.
 
 NEW IN 2.16
 - Value tables: a table button, and "table" lines that also mark the points on the graph.

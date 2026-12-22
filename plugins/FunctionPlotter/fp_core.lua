@@ -29,6 +29,65 @@ local function root(v, n) -- real n-th root, so root(-8, 3) = -2
   return v ^ (1 / n)
 end
 
+-- integral(f, a, b): the integral of f from a to b (adaptive Simpson; where f is undefined it counts as 0).
+-- f is a function of the formula's variable, e.g. integral(E, 0, x) or integral(-E(x) * 2, 0, x). Results are
+-- remembered per function and start, and each new value is found from the nearest one already known, so drawing a
+-- whole graph of an integral stays fast.
+local integralCache = setmetatable({}, { __mode = "k" })
+local function simpsonPart(f, a, b, fa, fm, fb, whole, eps, depth)
+  local m = (a + b) / 2
+  local lm, rm = (a + m) / 2, (m + b) / 2
+  local flm, frm = f(lm), f(rm)
+  local left = (m - a) / 6 * (fa + 4 * flm + fm)
+  local right = (b - m) / 6 * (fm + 4 * frm + fb)
+  if depth <= 0 or abs(left + right - whole) <= 15 * eps then
+    return left + right + (left + right - whole) / 15
+  end
+  return simpsonPart(f, a, m, fa, flm, fm, left, eps / 2, depth - 1)
+      + simpsonPart(f, m, b, fm, frm, fb, right, eps / 2, depth - 1)
+end
+local function integrate(f, a, b)
+  if a == b then return 0 end
+  local g = function(v)
+    local ok, y = pcall(f, v)
+    if ok and type(y) == "number" and y == y and y ~= huge and y ~= -huge then return y end
+    return 0
+  end
+  local fa, fm, fb = g(a), g((a + b) / 2), g(b)
+  local whole = (b - a) / 6 * (fa + 4 * fm + fb)
+  local eps = 1e-10 * math.max(abs(whole), abs(b - a) * (abs(fa) + abs(fb) + abs(fm)) / 3, 1e-300)
+  return simpsonPart(g, a, b, fa, fm, fb, whole, eps, 40)
+end
+local function integral(f, a, b)
+  if type(f) ~= "function" or type(a) ~= "number" or type(b) ~= "number" then return nil end
+  local byStart = integralCache[f]
+  if not byStart then
+    byStart = {}
+    integralCache[f] = byStart
+  end
+  local known = byStart[a]
+  if not known then
+    known = { xs = { a }, vs = { 0 } }
+    byStart[a] = known
+  end
+  -- the nearest point whose integral is known (binary search in the sorted list)
+  local xs, vs = known.xs, known.vs
+  local lo, hi = 1, #xs
+  while hi - lo > 1 do
+    local mid = (lo + hi) // 2
+    if xs[mid] <= b then lo = mid else hi = mid end
+  end
+  local nearest = (abs(xs[hi] - b) < abs(xs[lo] - b)) and hi or lo
+  if xs[nearest] == b then return vs[nearest] end
+  local value = vs[nearest] + integrate(f, xs[nearest], b)
+  if #xs < 20000 then
+    local at = (b > xs[nearest]) and nearest + 1 or nearest
+    table.insert(xs, at, b)
+    table.insert(vs, at, value)
+  end
+  return value
+end
+
 -- Everything an expression may use. Nothing else is reachable from inside an expression.
 local FUNCTIONS = {
   sin = math.sin, cos = math.cos, tan = math.tan,
@@ -39,13 +98,75 @@ local FUNCTIONS = {
   abs = abs, exp = math.exp, ln = ln, log = log10, log2 = log2,
   floor = floor, ceil = ceil, round = round, sign = sign,
   min = math.min, max = math.max,
+  integral = integral, int = integral,
 }
+-- odesolve(f, x0, y0, x): the solution y of y' = f(x, y) with y(x0) = y0, at x (classic Runge-Kutta). Like
+-- integral(), it remembers the values it found and goes on from the nearest one.
+local odeCache = setmetatable({}, { __mode = "k" })
+local ODE_STEPS = 200
+local function odesolve(f, x0, y0, x)
+  if type(f) ~= "function" or type(x0) ~= "number" or type(y0) ~= "number" or type(x) ~= "number" then
+    return nil
+  end
+  local key = x0 .. ":" .. y0
+  local byStart = odeCache[f]
+  if not byStart then
+    byStart = {}
+    odeCache[f] = byStart
+  end
+  local known = byStart[key]
+  if not known then
+    known = { xs = { x0 }, ys = { y0 } }
+    byStart[key] = known
+  end
+  local xs, ys = known.xs, known.ys
+  local lo, hi = 1, #xs
+  while hi - lo > 1 do
+    local mid = (lo + hi) // 2
+    if xs[mid] <= x then lo = mid else hi = mid end
+  end
+  local nearest = (abs(xs[hi] - x) < abs(xs[lo] - x)) and hi or lo
+  if xs[nearest] == x then return ys[nearest] end
+  local function rate(a, b)
+    local ok, v = pcall(f, a, b)
+    if ok and type(v) == "number" and v == v and v ~= huge and v ~= -huge then return v end
+    return nil
+  end
+  local t, y = xs[nearest], ys[nearest]
+  local h = (x - t) / ODE_STEPS
+  for _ = 1, ODE_STEPS do
+    local k1 = rate(t, y)
+    local k2 = k1 and rate(t + h / 2, y + h / 2 * k1)
+    local k3 = k2 and rate(t + h / 2, y + h / 2 * k2)
+    local k4 = k3 and rate(t + h, y + h * k3)
+    if not k4 then return nil end
+    y = y + h / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+    t = t + h
+  end
+  if y ~= y or y == huge or y == -huge then return nil end
+  if #xs < 20000 then
+    local at = (x > xs[nearest]) and nearest + 1 or nearest
+    table.insert(xs, at, x)
+    table.insert(ys, at, y)
+  end
+  return y
+end
+
+-- derivative(<expression>) at the current value of the variable: derivative(x^3) = 3x^2 (filled in below)
+local function derivativeAt(f, v) return M.derivative(f)(v) end
+FUNCTIONS.derivative = derivativeAt
+FUNCTIONS.diff = derivativeAt
+FUNCTIONS._odesolve = odesolve
+
+M.FUNCTION_NAMES = {}
+for k in pairs(FUNCTIONS) do
+  if not k:match("^_") then M.FUNCTION_NAMES[#M.FUNCTION_NAMES + 1] = k end
+end
+table.sort(M.FUNCTION_NAMES)
 local CONSTANTS = { pi = math.pi, e = math.exp(1) }
 local VARIABLES = { t = true, x = true }
 
-M.FUNCTION_NAMES = {}
-for k in pairs(FUNCTIONS) do M.FUNCTION_NAMES[#M.FUNCTION_NAMES + 1] = k end
-table.sort(M.FUNCTION_NAMES)
+
 
 -- "pix" -> pi x, "ex" -> e x, "tpi" -> t pi: a name glued together from constants and one single-letter
 -- variable (as in 2πx). Returns the pieces, or nil when the name isn't such a combination.
@@ -84,13 +205,15 @@ local function tokenize(expr)
       else
         local id = expr:match("^[%a_][%w_]*", i)
         if id then
-          local glued = splitGluedName(id)
+          local primeText = expr:match("^%s*'+", i + #id) or "" -- E'(x): the derivative of E
+          local primes = primeText:gsub("%s", "")
+          local glued = primes == "" and splitGluedName(id)
           if glued then
             for _, piece in ipairs(glued) do tokens[#tokens + 1] = { kind = "id", text = piece } end
           else
-            tokens[#tokens + 1] = { kind = "id", text = id }
+            tokens[#tokens + 1] = { kind = "id", text = id .. primes }
           end
-          i = i + #id
+          i = i + #id + #primeText
         elseif expr:sub(i, i + 1) == "**" then
           tokens[#tokens + 1] = { kind = "op", text = "^" }
           i = i + 2
@@ -140,6 +263,24 @@ local function resolveBars(tokens)
   return out
 end
 
+-- The names of the functions defined in the formula being read (E for E(x) = ...), so that other formulas can use
+-- them: E(x), E'(x) (its derivative) or integral(E, 0, x). Set while a formula is read.
+local knownDefs = {}
+
+-- Whether tokens[i] is a use of a defined function: E( or E'( or E as integral's function (integral(E, ...)).
+local function isDefUse(tokens, i, defs)
+  local tok = tokens[i]
+  if tok.kind ~= "id" then return false end
+  local base = tok.text:gsub("'+$", "")
+  if not defs[base] then return false end
+  local nxt = tokens[i + 1]
+  if nxt and nxt.kind == "lp" then return true end
+  local p1, p2 = tokens[i - 1], tokens[i - 2]
+  if not (p1 and p2 and p1.kind == "lp" and p2.kind == "id") then return false end
+  if FUNCTIONS[p2.text] == integral then return nxt ~= nil and nxt.text == "," end
+  return FUNCTIONS[p2.text] == FUNCTIONS.derivative and nxt ~= nil and nxt.kind == "rp"
+end
+
 --- True if name can be used as the variable of a formula.
 function M.validVariable(name)
   return type(name) == "string" and name:match("^[%a_][%w_]*$") ~= nil
@@ -153,7 +294,7 @@ function M.unknownFunction(expr)
   for i, tok in ipairs(tokens) do
     local nxt = tokens[i + 1]
     if tok.kind == "id" and nxt and nxt.kind == "lp" and not FUNCTIONS[tok.text] and not CONSTANTS[tok.text]
-        and not tok.text:match("^%a[%d_]*$") then
+        and not tok.text:match("^%a[%d_]*$") and not isDefUse(tokens, i, knownDefs) then
       return tok.text
     end
   end
@@ -164,8 +305,9 @@ end
 function M.names(expr)
   local tokens = tokenize(expr or "")
   local set, list = {}, {}
-  for _, tok in ipairs(tokens or {}) do
-    if tok.kind == "id" and not FUNCTIONS[tok.text] and not CONSTANTS[tok.text] and not set[tok.text] then
+  for i, tok in ipairs(tokens or {}) do
+    if tok.kind == "id" and not FUNCTIONS[tok.text] and not CONSTANTS[tok.text] and not set[tok.text]
+        and tok.text ~= "_Y" and not isDefUse(tokens, i, knownDefs) then
       set[tok.text] = true
       list[#list + 1] = tok.text
     end
@@ -175,72 +317,245 @@ end
 
 --- Compiles an expression in one variable.
 --- var is the variable's name; when it is nil, both t and x are accepted (as the same variable).
+--- defs (optional) are functions defined by other formulas, by name: E(x), E'(x) and integral(E, 0, x) use them.
 --- Returns a function f(value) -> number or nil (nil where the expression is undefined),
 --- or nil plus an error message meant for the user.
-function M.compile(expr, var)
+function M.compile(expr, var, defs)
   if type(expr) ~= "string" or expr:match("^%s*$") then
     return nil, "The expression is empty."
   end
   if var ~= nil and not M.validVariable(var) then
     return nil, string.format("'%s' can't be used as a variable name.", tostring(var))
   end
-  local allowed = var and { [var] = true } or VARIABLES
+  defs = defs or {}
+  local allowed = {}
+  for k in pairs(var and { [var] = true } or VARIABLES) do allowed[k] = true end
   local tokens, err = tokenize(expr)
   if not tokens then return nil, err end
   tokens, err = resolveBars(tokens)
   if not tokens then return nil, err end
 
-  local out, prev = {}, nil
-  for idx, tok in ipairs(tokens) do
-    if tok.kind == "id" then
-      local name = tok.text
-      if not (FUNCTIONS[name] or CONSTANTS[name] or allowed[name]) then
-        return nil, string.format("Unknown name '%s'. The variable here is %s.", name, var or "t")
-      end
-      if FUNCTIONS[name] then
-        local nxt = tokens[idx + 1]
-        if not nxt or nxt.kind ~= "lp" then
-          return nil, string.format("%s needs brackets, e.g. %s(%s).", name, name, var or "t")
-        end
-      end
-    end
-    -- implicit multiplication: 2t, 3(t+1), (t+1)(t-1), 2pi, t sin(t)
-    if prev then
-      local prevValue = prev.kind == "num" or prev.kind == "rp"
-          or (prev.kind == "id" and not FUNCTIONS[prev.text])
-      local curValue = tok.kind == "num" or tok.kind == "id" or tok.kind == "lp"
-      if prevValue and curValue then
-        if prev.kind == "num" and tok.kind == "num" then
-          return nil, string.format("Missing operator between %s and %s.", prev.text, tok.text)
-        end
-        out[#out + 1] = "*"
-      end
-    end
-    local text = tok.text
-    if tok.kind == "num" and not text:find("[%.eE]") then
-      text = text .. ".0" -- keep all arithmetic in floating point
-    end
-    out[#out + 1] = text
-    prev = tok
+  -- defined functions become Lua names _d1, _d2 ... (their derivatives too)
+  local env, defNames, defCount = {}, {}, 0
+  local function defName(text)
+    if defNames[text] then return defNames[text] end
+    local base, primes = text:match("^(.-)('*)$")
+    local fn = defs[base]
+    for _ = 1, #primes do fn = M.derivative(fn) end
+    defCount = defCount + 1
+    local nm = "_d" .. defCount
+    env[nm] = fn
+    defNames[text] = nm
+    return nm
   end
 
-  local env = {}
+  -- The first argument of integral(...) is a function of the variable: it becomes a Lua function _L1, _L2 ...
+  -- made once, so that integral() can remember its results.
+  local lambdas = {}
+  local emit
+  local function closingBracket(i)
+    local depth = 0
+    for k = i, #tokens do
+      if tokens[k].kind == "lp" then depth = depth + 1 end
+      if tokens[k].kind == "rp" then
+        depth = depth - 1
+        if depth == 0 then return k end
+      end
+    end
+    return nil
+  end
+  local function firstComma(i, j)
+    local depth = 0
+    for k = i, j do
+      local t = tokens[k]
+      if t.kind == "lp" then depth = depth + 1 elseif t.kind == "rp" then depth = depth - 1 end
+      if depth == 0 and t.text == "," then return k end
+    end
+    return nil
+  end
+  -- Lua source for tokens[i..j]; nil, error if something's wrong
+  emit = function(i, j)
+    local out, prev = {}, nil
+    local k = i
+    while k <= j do
+      local tok = tokens[k]
+      local text = tok.text
+      local isDef = tok.kind == "id" and isDefUse(tokens, k, defs)
+      if tok.kind == "id" and not isDef then
+        local name = text
+        if name:find("'") then
+          return nil, string.format("%s: %s isn't defined by another formula (like %s(x) = ...).", name,
+            (name:gsub("'+$", "")), (name:gsub("'+$", "")))
+        end
+        if not (FUNCTIONS[name] or CONSTANTS[name] or allowed[name]) then
+          return nil, string.format("Unknown name '%s'. The variable here is %s.", name, var or "t")
+        end
+        if FUNCTIONS[name] then
+          local nxt = tokens[k + 1]
+          if not nxt or nxt.kind ~= "lp" then
+            return nil, string.format("%s needs brackets, e.g. %s(%s).", name, name, var or "t")
+          end
+        end
+      end
+      -- implicit multiplication: 2t, 3(t+1), (t+1)(t-1), 2pi, t sin(t), 2E(x)
+      if prev then
+        local prevValue = prev.kind == "num" or prev.kind == "rp"
+            or (prev.kind == "id" and not FUNCTIONS[prev.text] and not prev.isCall)
+        local curValue = tok.kind == "num" or tok.kind == "id" or tok.kind == "lp"
+        if prevValue and curValue then
+          if prev.kind == "num" and tok.kind == "num" then
+            return nil, string.format("Missing operator between %s and %s.", prev.text, tok.text)
+          end
+          out[#out + 1] = "*"
+        end
+      end
+      if isDef then
+        out[#out + 1] = defName(text)
+        prev = { kind = "id", text = text, isCall = tokens[k + 1] and tokens[k + 1].kind == "lp" }
+        k = k + 1
+      elseif tok.kind == "id" and FUNCTIONS[text] == odesolve and tokens[k + 1] and tokens[k + 1].kind == "lp" then
+        -- _odesolve(<rate in the variable and _Y>, x0, y0): written by the plugin for dV = ... dx
+        local close = closingBracket(k + 1)
+        local comma = close and firstComma(k + 2, close - 1)
+        if not comma then return nil, "Could not read the differential equation." end
+        allowed._Y = true
+        local body, e = emit(k + 2, comma - 1)
+        allowed._Y = nil
+        if not body then return nil, e end
+        lambdas[#lambdas + 1] = "function(" .. (var or "t") .. ", _Y) " .. (var and "" or "local x = t; ")
+            .. "return (" .. body .. ") end"
+        local rest, e2 = emit(comma + 1, close - 1)
+        if not rest then return nil, e2 end
+        out[#out + 1] = text .. "(_L" .. #lambdas .. ", " .. rest .. ", " .. (var or "t") .. ")"
+        prev = { kind = "rp", text = ")" }
+        k = close + 1
+      elseif tok.kind == "id" and FUNCTIONS[text] == derivativeAt and tokens[k + 1] and tokens[k + 1].kind == "lp" then
+        -- derivative(<expression>) -> derivative(<function>, <variable>)
+        local close = closingBracket(k + 1)
+        if not close or close == k + 2 or firstComma(k + 2, close - 1) then
+          return nil, "derivative needs one expression, e.g. derivative(x^3) or d/dx(x^3)."
+        end
+        local fnSrc
+        if close == k + 3 and isDefUse(tokens, k + 2, defs) then
+          fnSrc = defName(tokens[k + 2].text)
+        else
+          local body, e = emit(k + 2, close - 1)
+          if not body then return nil, e end
+          lambdas[#lambdas + 1] = "function(" .. (var or "t") .. ") " .. (var and "" or "local x = t; ")
+              .. "return (" .. body .. ") end"
+          fnSrc = "_L" .. #lambdas
+        end
+        out[#out + 1] = text .. "(" .. fnSrc .. ", " .. (var or "t") .. ")"
+        prev = { kind = "rp", text = ")" }
+        k = close + 1
+      elseif tok.kind == "id" and FUNCTIONS[text] == integral and tokens[k + 1] and tokens[k + 1].kind == "lp" then
+        -- integral(<function>, a, b)
+        local close = closingBracket(k + 1)
+        local comma = close and firstComma(k + 2, close - 1)
+        if not comma then
+          return nil, "integral needs a function and two limits, e.g. integral(E, 0, x)."
+        end
+        local fnSrc
+        if comma == k + 3 and isDefUse(tokens, k + 2, defs) then
+          fnSrc = defName(tokens[k + 2].text)
+        else
+          local body, e = emit(k + 2, comma - 1)
+          if not body then return nil, e end
+          lambdas[#lambdas + 1] = "function(" .. (var or "t") .. ") " .. (var and "" or "local x = t; ")
+              .. "return (" .. body .. ") end"
+          fnSrc = "_L" .. #lambdas
+        end
+        local rest, e = emit(comma + 1, close - 1)
+        if not rest then return nil, e end
+        out[#out + 1] = text .. "(" .. fnSrc .. ", " .. rest .. ")"
+        prev = { kind = "rp", text = ")" }
+        k = close + 1
+      else
+        if tok.kind == "num" and not text:find("[%.eE]") then
+          text = text .. ".0" -- keep all arithmetic in floating point
+        end
+        out[#out + 1] = text
+        prev = tok
+        k = k + 1
+      end
+    end
+    return table.concat(out, " ")
+  end
+
+  local body, e = emit(1, #tokens)
+  if not body then return nil, e end
   for k, v in pairs(FUNCTIONS) do env[k] = v end
   for k, v in pairs(CONSTANTS) do env[k] = v end
+  local src = {}
+  for k, l in ipairs(lambdas) do src[#src + 1] = "local _L" .. k .. " = " .. l .. "\n" end
   local head = var and ("local " .. var .. " = ...; ") or "local t = ...; local x = t; "
-  local src = head .. "return (" .. table.concat(out, " ") .. ")"
-  local chunk = load(src, "=expression", "t", env)
-  if not chunk then
+  src[#src + 1] = "return function(...) " .. head .. "return (" .. body .. ") end"
+  local chunk = load(table.concat(src), "=expression", "t", env)
+  local okMake, fn = false, nil
+  if chunk then okMake, fn = pcall(chunk) end
+  if not okMake or type(fn) ~= "function" then
     return nil, "Could not read the expression. Check for a missing number, operator or bracket."
   end
 
   return function(t)
-    local ok, v = pcall(chunk, t)
+    local ok, v = pcall(fn, t)
     if ok and type(v) == "number" and v == v and v ~= huge and v ~= -huge then
       return v
     end
     return nil
   end
+end
+
+--- The derivative of f (a function of one number, nil where undefined), numerically.
+function M.derivative(f)
+  return function(v)
+    if type(f) ~= "function" or type(v) ~= "number" then return nil end
+    local h = 1e-6 * math.max(1, abs(v))
+    local a, b = f(v - h), f(v + h)
+    if a and b then return (b - a) / (2 * h) end
+    local c = f(v)
+    if c and b then return (b - c) / h end
+    if c and a then return (c - a) / h end
+    return nil
+  end
+end
+
+--- The functions defined by named curves (E for E(x) = ..., in pieces with their own ranges), by name, for
+--- M.compile: defs.E(v) is the value of the first piece whose range holds v.
+function M.definitions(curveDefs, var)
+  local defs, groups, order = {}, {}, {}
+  for _, c in ipairs(curveDefs or {}) do
+    local name = c.rawName
+    if name and c.exprX == var then
+      if not groups[name] then
+        groups[name] = {}
+        order[#order + 1] = name
+      end
+      local g = groups[name]
+      g[#g + 1] = c
+    end
+  end
+  local depth = 0 -- a function defined through itself would never end
+  for _, name in ipairs(order) do
+    local pieces, compiled = groups[name], {}
+    defs[name] = function(v)
+      if depth > 30 then return nil end
+      depth = depth + 1
+      local result
+      for k, c in ipairs(pieces) do
+        local lo, hi = c.tMin or -huge, c.tMax or huge
+        local tol = 1e-9 * math.max(1, abs(lo) < huge and abs(lo) or 1, abs(hi) < huge and abs(hi) or 1)
+        if v >= lo - tol and v <= hi + tol then
+          if compiled[k] == nil then compiled[k] = M.compile(c.exprY, var, defs) or false end
+          result = compiled[k] and compiled[k](v)
+          if result then break end
+        end
+      end
+      depth = depth - 1
+      return result
+    end
+  end
+  return defs
 end
 
 --- Evaluates a constant expression such as "2pi" or "-3.5". Returns a number or nil.
@@ -258,7 +573,7 @@ end
 local REPLACEMENTS = {
   { "−", "-" }, { "–", "-" }, { "—", "-" }, { "·", "*" }, { "⋅", "*" }, { "×", "*" }, { "÷", "/" },
   { "²", "^2" }, { "³", "^3" }, { "π", "pi" }, { "≤", "<=" }, { "≥", ">=" }, { "⩽", "<=" }, { "⩾", ">=" },
-  { "∈", " in " }, { "\u{00A0}", " " },
+  { "∈", " in " }, { "\u{00A0}", " " }, { "∫", " integral" }, { "′", "'" }, { "’", "'" },
 }
 -- Greek letters that can be variables or function names (ω, θ, α ...). π stays the constant pi, and Δ is
 -- kept for steps (Δx = 1). Inside the plugin each becomes a plain name, _g<code point> (ω -> _g969), and
@@ -288,6 +603,8 @@ function M.normalize(text)
     local cp = GREEK_CHARS[ch]
     return cp and (" _g" .. cp .. " ") or ch
   end)
+  -- d/dx(...) is the derivative of what's in the brackets
+  text = text:gsub("d%s*/%s*d%s*[%a_][%w_]*%s*(%()", " derivative%1")
   text = text:gsub("√(%b())", "sqrt%1")
   text = text:gsub("√%s*([%w%.]+)", "sqrt(%1)")
   return text
@@ -498,6 +815,111 @@ local function liftRangesFromNames(text)
 end
 
 local parseFormulaRaw
+local rewriteDifferentials
+
+-- Replaces the bare name of a defined function with a call (E -> E(x)), except where it is called already.
+local function callBareNames(expr, defs, var)
+  return (expr:gsub("()([%a_][%w_]*)('*)()", function(at, name, primes, after)
+    local before = at > 1 and expr:sub(at - 1, at - 1) or " "
+    if before:match("[%w_]") or not defs[name] then return nil end
+    if expr:match("^%s*%(", after) then return nil end
+    return name .. primes .. "(" .. var .. ")"
+  end))
+end
+
+-- Differentials and derivatives on the left side become functions the plugin can draw:
+--   dV = -E dx,   dV/dx = -E,   V' = -E,   V'(x) = -E(x)      -> V is the integral of -E
+--   dv = -0.5 v dt,   v' = -0.5v                              -> v solves the equation (it may use itself)
+-- The start value comes from a line like  V(0) = 0  (else V is 0 at the start of the range given for x, or at 0).
+-- Also collects the names of all defined functions (knownDefs).
+function rewriteDifferentials(text)
+  local lines = splitLines(text)
+  local partsOf, starts = {}, {}
+  local lowest = {}
+  -- the names on the left sides, start values and the ranges
+  for li, line in ipairs(lines) do
+    local parts = splitParts(line)
+    partsOf[li] = parts
+    for pi, part in ipairs(parts) do
+      local p = trim(part)
+      if isCondition(p) then
+        local nm, lo = parseCondition(p)
+        if nm and lo then lowest[nm] = math.min(lowest[nm] or lo, lo) end
+      else
+        local nm, at, value = p:match("^([%a_][%w_]*)%s*%(%s*([^%a%s_][^%)]*)%)%s*=%s*([^=]+)$")
+        local a, v = nm and M.constant(at), nm and M.constant(value)
+        if a and v then
+          starts[nm] = { a, v }
+          parts[pi] = false
+        else
+          local name = p:match("^d%s*([%a_][%w_]*)%s*/%s*d%s*[%a_][%w_]*%s*=")
+              or p:match("^([%a_][%w_]*)%s*'+%s*%(?[^=]*=") or p:match("^([%a_][%w_]*)%s*%b()%s*=")
+              or p:match("^([%a_][%w_]*)%s*=")
+          local dname = p:match("^d%s*([%a_][%w_]*)%s*=.*d%s*[%a_][%w_]*%s*$")
+          name = name or dname
+          if name then knownDefs[name] = true end
+        end
+      end
+    end
+  end
+
+  local out = {}
+  for li, parts in ipairs(partsOf) do
+    local kept = {}
+    for _, part in ipairs(parts) do
+      if part then
+        local p = trim(part)
+        local name, rhs, var = p:match("^d%s*([%a_][%w_]*)%s*=%s*(.-)%s*%*?%s*d%s*([%a_][%w_]*)%s*$")
+        if not name then name, var, rhs = p:match("^d%s*([%a_][%w_]*)%s*/%s*d%s*([%a_][%w_]*)%s*=%s*(.+)$") end
+        if not name then name, var, rhs = p:match("^([%a_][%w_]*)%s*'%s*%(%s*([%a_][%w_]*)%s*%)%s*=%s*(.+)$") end
+        if not name then
+          name, rhs = p:match("^([%a_][%w_]*)%s*'%s*=%s*(.+)$")
+          if name then
+            -- the variable: the one with a range, or x
+            var = nil
+            for nm in pairs(lowest) do if not knownDefs[nm] then var = var or nm end end
+            var = var or "x"
+          end
+        end
+        if name and var and name ~= var and rhs and trim(rhs) ~= "" then
+          rhs = trim(rhs)
+          local start = starts[name]
+          local x0 = start and start[1] or lowest[var] or 0
+          local y0 = start and start[2] or 0
+          -- does the rate use the function itself (dv = -k v dt)?
+          local selfUse = false
+          local own = rhs:gsub("()" .. name .. "(%s*%(%s*" .. var .. "%s*%))", function(at)
+            local b = at > 1 and rhs:sub(at - 1, at - 1) or " "
+            if b:match("[%w_]") then return nil end
+            selfUse = true
+            return "_Y"
+          end)
+          own = own:gsub("()([%a_][%w_]*)()", function(at, nm, after)
+            if nm ~= name then return nil end
+            local b = at > 1 and own:sub(at - 1, at - 1) or " "
+            if b:match("[%w_]") or own:match("^%s*%(", after) then return nil end
+            selfUse = true
+            return "_Y"
+          end)
+          local defsButSelf = {}
+          for nm in pairs(knownDefs) do if nm ~= name then defsButSelf[nm] = true end end
+          own = callBareNames(own, defsButSelf, var)
+          local f
+          if selfUse then
+            f = string.format("%s(%s) = _odesolve(%s, %.17g, %.17g)", name, var, own, x0, y0)
+          else
+            f = string.format("%s(%s) = %.17g + integral(%s, %.17g, %s)", name, var, y0, own, x0, var)
+          end
+          kept[#kept + 1] = f
+        else
+          kept[#kept + 1] = part
+        end
+      end
+    end
+    if #kept > 0 then out[#out + 1] = table.concat(kept, ", ") end
+  end
+  return table.concat(out, "\n")
+end
 
 -- Splits "1, e, root(8, 3)" at the commas and semicolons that aren't inside brackets.
 local function splitList(text)
@@ -538,11 +960,52 @@ end
 M.takeTableLines = takeTableLines
 
 --- Reads a formula. Returns the parsed formula, or nil and an error message.
+-- Lines choosing which functions are drawn:  "draw V", "plot V, E", "show φ". The others are only definitions,
+-- used by the drawn ones. Returns the text without them, and the names (or nil).
+local function takeDrawLines(text)
+  local names, kept = nil, {}
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    local rest = line:match("^%s*[Dd]raw%s*:?%s+(.-)%s*$") or line:match("^%s*[Pp]lot%s*:?%s+(.-)%s*$")
+        or line:match("^%s*[Ss]how%s*:?%s+(.-)%s*$")
+    if rest and not rest:find("[=<>]") and rest ~= "" then
+      names = names or {}
+      for item in rest:gmatch("[^,;%s]+") do names[#names + 1] = trim(M.normalize(item)) end
+    else
+      kept[#kept + 1] = line
+    end
+  end
+  return table.concat(kept, "\n"), names
+end
+
 function M.parseFormula(text)
-  local tableWanted
-  if type(text) == "string" then text, tableWanted = takeTableLines(text) end
+  local tableWanted, drawn
+  if type(text) == "string" then
+    text, tableWanted = takeTableLines(text)
+    text, drawn = takeDrawLines(text)
+  end
+  knownDefs = {}
   local result, err = parseFormulaRaw(text)
+  knownDefs = {}
   if not result then return nil, M.display(err) end
+  for _, c in ipairs(result.curves) do c.rawName = c.name end
+  if drawn then
+    local want = {}
+    for _, nm in ipairs(drawn) do want[nm] = true end
+    local shown, shownNames = 0, {}
+    for _, c in ipairs(result.curves) do
+      c.hidden = not (c.rawName and want[c.rawName]) or nil
+      if not c.hidden then
+        shown = shown + 1
+        shownNames[c.rawName] = true
+      end
+    end
+    for _, nm in ipairs(drawn) do
+      if not shownNames[nm] then
+        return nil, M.display("'draw " .. nm .. "': there's no function called " .. nm .. ".")
+      end
+    end
+    if #drawn == 1 then result.labelY = drawn[1] end
+  end
   result.labelX, result.labelY = M.display(result.labelX), M.display(result.labelY)
   for _, c in ipairs(result.curves) do c.name = M.display(c.name) end
   result.table = tableWanted
@@ -554,6 +1017,7 @@ function parseFormulaRaw(text)
     return nil, "There's no formula. Write something like  y = 100 - t^2, 0 <= t <= 64"
   end
   text = liftRangesFromNames(M.normalize(text))
+  text = rewriteDifferentials(text)
 
   -- Piecewise: several lines that each have a formula and their own range, e.g.
   --   0 <= t <= 0.6, v(t) = 3t
@@ -590,8 +1054,9 @@ function parseFormulaRaw(text)
     else
       if piece.labelY ~= result.labelY then result.labelY = "y" end
       if piece.labelX ~= result.labelX then result.labelX = result.var end
-      result.tMin = (result.tMin and piece.tMin) and math.min(result.tMin, piece.tMin) or nil
-      result.tMax = (result.tMax and piece.tMax) and math.max(result.tMax, piece.tMax) or nil
+      -- (a piece without a range of its own, like V in "dV = -E dx", spans the others)
+      result.tMin = (result.tMin and piece.tMin) and math.min(result.tMin, piece.tMin) or (result.tMin or piece.tMin)
+      result.tMax = (result.tMax and piece.tMax) and math.max(result.tMax, piece.tMax) or (result.tMax or piece.tMax)
     end
     for _, c in ipairs(piece.curves) do
       -- pieces with the same name (or no name) are parts of one function
@@ -750,6 +1215,11 @@ function parseOne(text)
       return nil, "The formula uses more than one variable (" .. table.concat(list, ", ") .. ")."
     end
     var = list[1] or condVars[1] or "x"
+  end
+  if var:find("'") then
+    local base = var:gsub("'+$", "")
+    return nil, string.format("%s' is the derivative of %s, but there's no formula for %s. Write it first, "
+      .. "e.g.  %s(x) = x^2  and then  %s'(x).", base, base, base, base, base)
   end
   if not M.validVariable(var) then
     return nil, "'" .. var .. "' can't be used as a variable name."
@@ -1408,9 +1878,20 @@ function M.build(cfg)
   return result
 end
 
+-- The functions the formulas define (for E(x), E'(x), integral(E, 0, x) ...), and the curves to draw (without the
+-- ones that are only definitions, see "draw V").
+local function definitionsAndShown(curveDefs, var)
+  local defs = M.definitions(curveDefs, var)
+  local shown = {}
+  for _, c in ipairs(curveDefs) do
+    if not c.hidden then shown[#shown + 1] = c end
+  end
+  return defs, shown
+end
+
 function buildRaw(cfg)
-  local curveDefs = cfg.curves or { { exprX = cfg.exprX, exprY = cfg.exprY } }
   local var = cfg.var
+  local defs, curveDefs = definitionsAndShown(cfg.curves or { { exprX = cfg.exprX, exprY = cfg.exprY } }, var)
   -- Curves of the same group are pieces of one function (v(t) = 3t for 0 <= t <= 0.6, v(t) = 1.8 after that):
   -- they share a colour and a name. Otherwise every curve is a graph of its own.
   local groupOf, groupNames, groupCount = {}, {}, 0
@@ -1429,9 +1910,9 @@ function buildRaw(cfg)
   local single = groupCount == 1
   local funcs = {}
   for i, c in ipairs(curveDefs) do
-    local fx, errX = M.compile(c.exprX, var)
+    local fx, errX = M.compile(c.exprX, var, defs)
     if not fx then return nil, (#curveDefs == 1 and "" or ("Formula " .. i .. ", ")) .. "x part: " .. errX end
-    local fy, errY = M.compile(c.exprY, var)
+    local fy, errY = M.compile(c.exprY, var, defs)
     if not fy then return nil, (#curveDefs == 1 and "" or ("Formula " .. i .. ": ")) .. errY end
     funcs[i] = { fx, fy }
   end
@@ -1976,13 +2457,13 @@ end
 -- The curves of a configuration, compiled: funcs[i] = {fx, fy}, their ranges and groups (pieces of one function
 -- share a group).
 local function prepareCurves(cfg)
-  local curveDefs = cfg.curves
+  local defs, curveDefs = definitionsAndShown(cfg.curves, cfg.var)
   local funcs, ranges, groupOf, groups = {}, {}, {}, {}
   local seen = {}
   for i, c in ipairs(curveDefs) do
-    local fx, errX = M.compile(c.exprX, cfg.var)
+    local fx, errX = M.compile(c.exprX, cfg.var, defs)
     if not fx then return nil, errX end
-    local fy, errY = M.compile(c.exprY, cfg.var)
+    local fy, errY = M.compile(c.exprY, cfg.var, defs)
     if not fy then return nil, errY end
     funcs[i] = { fx, fy }
     local lo, hi = cfg.tMin, cfg.tMax
@@ -1997,7 +2478,7 @@ local function prepareCurves(cfg)
     local g = groups[seen[key]].curves
     g[#g + 1] = i
   end
-  return funcs, ranges, groupOf, groups
+  return funcs, ranges, groupOf, groups, curveDefs
 end
 
 -- A group's point at t: the first of its pieces whose range holds t and that is defined there.
@@ -2017,13 +2498,13 @@ end
 --- y = {value per group}} sorted by t, the row names, and notes. wanted = {auto = true} or
 --- {x = {"1", "e", ...}, y = {"0", ...}} as read from the formula's "table" lines.
 function M.tableColumns(cfg, wanted)
-  local funcs, ranges, groupOf, groups = prepareCurves(cfg)
+  local funcs, ranges, groupOf, groups, shownCurves = prepareCurves(cfg)
   if not funcs then return nil, ranges end
   local lo, hi = huge, -huge
   for _, r in ipairs(ranges) do lo, hi = math.min(lo, r[1]), math.max(hi, r[2]) end
   local parametric = groups[1].parametric
   local exprText = ""
-  for _, c in ipairs(cfg.curves) do exprText = exprText .. " " .. c.exprX .. " " .. c.exprY end
+  for _, c in ipairs(shownCurves) do exprText = exprText .. " " .. c.exprX .. " " .. c.exprY end
   local candidates = tableCandidates(lo, hi, exprText)
   -- values found numerically (a highest point at 1.5707963) are a hair off: snap them to a nearby exact one (π/2)
   local tolT = 1e-6 * math.max(1, hi - lo)
@@ -2065,7 +2546,7 @@ function M.tableColumns(cfg, wanted)
     if not target then return nil, "Couldn't read the table value '" .. item .. "'. Write it like  table y = 0, 1" end
     -- every x where a graph reaches this value
     local found = 0
-    for i in ipairs(cfg.curves) do
+    for i in ipairs(shownCurves) do
       do -- (for a parametric curve: where its y reaches the value)
         local f = funcs[i][2]
         local a, b = ranges[i][1], ranges[i][2]
@@ -2105,7 +2586,7 @@ function M.tableColumns(cfg, wanted)
   end
   if wanted.auto then
     -- the key values first (zeros, highest and lowest points, value at 0, crossings, range ends) ...
-    local keys = keyPointsOf(funcs, cfg.curves, ranges, groupOf, cfg.var, cfg.givenTMin, cfg.givenTMax,
+    local keys = keyPointsOf(funcs, shownCurves, ranges, groupOf, cfg.var, cfg.givenTMin, cfg.givenTMax,
       function() return true end, 20)
     local nKeys = 0
     for _, k in ipairs(keys) do

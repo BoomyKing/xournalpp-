@@ -341,7 +341,7 @@ function M.compile(expr, var, defs)
     if defNames[text] then return defNames[text] end
     local base, primes = text:match("^(.-)('*)$")
     local fn = defs[base]
-    for _ = 1, #primes do fn = M.derivative(fn) end
+    if #primes > 0 then fn = M.derivative(fn, #primes) end
     defCount = defCount + 1
     local nm = "_d" .. defCount
     env[nm] = fn
@@ -506,17 +506,27 @@ function M.compile(expr, var, defs)
   end
 end
 
---- The derivative of f (a function of one number, nil where undefined), numerically.
-function M.derivative(f)
+--- The n-th derivative of f (a function of one number, nil where undefined; n = 1 when not given), numerically:
+--- the central difference  (1/h^n) * sum over k of (-1)^k * C(n, k) * f(v + (n/2 - k) h), with a step h that suits
+--- n (larger for higher derivatives, which would otherwise drown in rounding errors). Near the end of where f is
+--- defined, one-sided differences are used instead.
+function M.derivative(f, n)
+  n = n or 1
+  local binom = { 1 }
+  for k = 1, n do binom[k + 1] = binom[k] * (n - k + 1) / k end
+  local function difference(v, h, offset)
+    local sum = 0
+    for k = 0, n do
+      local y = f(v + (offset - k) * h)
+      if not y then return nil end
+      sum = sum + ((k % 2 == 0) and 1 or -1) * binom[k + 1] * y
+    end
+    return sum / h ^ n
+  end
   return function(v)
     if type(f) ~= "function" or type(v) ~= "number" then return nil end
-    local h = 1e-6 * math.max(1, abs(v))
-    local a, b = f(v - h), f(v + h)
-    if a and b then return (b - a) / (2 * h) end
-    local c = f(v)
-    if c and b then return (b - c) / h end
-    if c and a then return (c - a) / h end
-    return nil
+    local h = 10 ^ (-16 / (n + 2)) * math.max(1, abs(v))
+    return difference(v, h, n / 2) or difference(v, h, n) or difference(v, h, 0)
   end
 end
 

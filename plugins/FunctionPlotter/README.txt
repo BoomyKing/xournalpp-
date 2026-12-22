@@ -71,7 +71,7 @@ A formula can use any function defined by another formula in the same text box (
 selected text boxes), including piecewise ones:
    f(x) = sin(x), 0 <= x <= 2pi
    g(x) = 2f(x) + 1                    (uses f)
-   g(x) = f'(x)                        (the derivative of f; f''(x) is the second one)
+   g(x) = f'(x)                        (the derivative of f; f''(x), f'''(x) ... go deeper)
    h(x) = integral(f, 0, x)            (the integral of f from 0 to x; also ∫(f, 0, x))
    h(x) = integral(x^2 f(x), 0, x)     (any expression in the variable)
    y = derivative(x^3)  or  y = d/dx(x^3)
@@ -148,6 +148,9 @@ CHANGES FROM THE ORIGINAL (github.com/xournalpp/xournalpp/pull/3811)
 - Replaced the luaxp parser with a small, sandboxed one with clear error messages.
 - Graph placed on the current page and selected; settings remembered; cm/mm units;
   fixed GTK warnings and a checkbox that greyed out the wrong field.
+
+NEW IN 2.19
+- Third and higher derivatives (f'''(x), f''''(x)) are accurate (they drowned in rounding errors).
 
 NEW IN 2.18
 - Units on the axes: V(x)[V] = ..., or "units: x [m], V [V]".

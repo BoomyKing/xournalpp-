@@ -1101,6 +1101,42 @@ local function takeUnits(text)
   return text, units
 end
 
+-- Lines like  "E in units of ρR/3ε0"  or  "r in units of R": the key values on that axis are written as multiples
+-- of it (ρR/3ε0, 1/4·ρR/3ε0, 2R). Returns the text without them, and the symbols by name.
+local function takeSymbols(text)
+  local symbols, kept = {}, {}
+  text = text:gsub("[,;]%s*(" .. NAME_CHARS .. "%s+in%s+units%s+of%s)", "\n%1")
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    local nm, sym = line:match("^%s*(" .. NAME_CHARS .. ")%s+in%s+units%s+of%s+(.-)%s*$")
+    if nm and sym ~= "" then
+      symbols[trim(M.normalize(nm))] = sym
+    else
+      kept[#kept + 1] = line
+    end
+  end
+  return table.concat(kept, "\n"), symbols
+end
+
+--- A key value as a multiple of a symbol: 1 -> "ρR/3ε0", 0.25 -> "0.25·ρR/3ε0", 1/9 -> "1/9·ρR/3ε0", 2 -> "2R".
+function M.formatSymbolic(v, sym)
+  local k = M.formatKey(v)
+  -- (next to a symbol a fraction reads better: 1/4·ρR/3ε0 rather than 0.25·ρR/3ε0)
+  if v ~= 0 and abs(v) < 1 then
+    for q = 2, 16 do
+      local p = floor(v * q + 0.5)
+      if p ~= 0 and abs(v - p / q) <= 1e-6 then
+        k = (p < 0 and "-" or "") .. tostring(abs(p)) .. "/" .. tostring(q)
+        break
+      end
+    end
+  end
+  if k == "0" then return "0" end
+  if k == "1" then return sym end
+  if k == "-1" then return "-" .. sym end
+  if k:match("^%-?%d+$") then return k .. sym end
+  return k .. "·" .. sym
+end
+
 -- "V" with the unit V -> "V [V]"
 local function withUnit(label, unit)
   if not label or not unit then return label end
@@ -1108,8 +1144,9 @@ local function withUnit(label, unit)
 end
 
 function M.parseFormula(text)
-  local tableWanted, drawn, units
+  local tableWanted, drawn, units, symbols
   if type(text) == "string" then
+    text, symbols = takeSymbols(text)
     -- (", units: ..." and ", draw V" at the end of a line work like lines of their own)
     text = text:gsub("[,;]%s*([Uu]nits?%s*:?%s)", "\n%1"):gsub("[,;]%s*([Dd]raw%s*:?%s)", "\n%1")
     text, tableWanted = takeTableLines(text)
@@ -1117,6 +1154,7 @@ function M.parseFormula(text)
     text, units = takeUnits(text)
   end
   units = units or {}
+  symbols = symbols or {}
   knownDefs = {}
   local result, err = parseFormulaRaw(text)
   knownDefs = {}
@@ -1139,6 +1177,14 @@ function M.parseFormula(text)
       end
     end
     if #drawn == 1 then result.labelY = drawn[1] end
+  end
+  -- key values written as multiples of a symbol ("E in units of ρR/3ε0")
+  result.symbolX = symbols[result.labelX]
+  result.symbolY = symbols[result.labelY]
+  if not result.symbolY then
+    for _, c in ipairs(result.curves) do
+      if not c.hidden and c.rawName and symbols[c.rawName] then result.symbolY = symbols[c.rawName] end
+    end
   end
   -- units on the axes: the variable's, and the function's (or the one all the drawn functions share)
   result.labelX = withUnit(result.labelX, units[result.labelX])
@@ -2407,8 +2453,12 @@ function buildRaw(cfg)
     end
     for _, k in ipairs(keyPts) do
       local px, py = X(k[1]), Y(k[2])
-      if abs(px - ax) >= 0.5 then addLabel(keyX, px, M.formatKey(k[1])) end
-      if abs(py - ay) >= 0.5 then addLabel(keyY, py, M.formatKey(k[2])) end
+      if abs(px - ax) >= 0.5 then
+        addLabel(keyX, px, cfg.symbolX and M.formatSymbolic(k[1], cfg.symbolX) or M.formatKey(k[1]))
+      end
+      if abs(py - ay) >= 0.5 then
+        addLabel(keyY, py, cfg.symbolY and M.formatSymbolic(k[2], cfg.symbolY) or M.formatKey(k[2]))
+      end
     end
     local function freeX(px, s)
       for _, l in ipairs(keyX) do
@@ -2423,6 +2473,7 @@ function buildRaw(cfg)
     for _, v in ipairs(xTicks) do
       local px = X(v)
       local s = M.formatNumber(v, xStep)
+      if cfg.symbolX then s = M.formatSymbolic(v, cfg.symbolX) end
       if px < right - arrowRoom and abs(v - axisYval) > xStep * 1e-9 and freeX(px, s) then
         texts[#texts + 1] = { text = s, font = font, color = axisColor,
           x = px - textWidth(s, size) / 2, y = ay + th / 2 + 1 }
@@ -2430,7 +2481,8 @@ function buildRaw(cfg)
     end
     for _, v in ipairs(yTicks) do
       local py = Y(v)
-      if py > top + arrowRoom and abs(v - axisXval) > yStep * 1e-9 and freeY(py) then
+      -- (an axis in units of a symbol shows only its key values, like ρR/3ε0 and 1/9·ρR/3ε0)
+      if not cfg.symbolY and py > top + arrowRoom and abs(v - axisXval) > yStep * 1e-9 and freeY(py) then
         local s = M.formatNumber(v, yStep)
         texts[#texts + 1] = { text = s, font = font, color = axisColor,
           x = ax - th / 2 - 2 - textWidth(s, size), y = py - 0.75 * size }

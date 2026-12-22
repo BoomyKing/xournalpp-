@@ -110,6 +110,13 @@ Put the unit in square brackets after the name on the left side, or list them on
 The axes are then named like  x [m]  and  V [V]. When several functions with different units
 share the vertical axis, it's just named y.
 
+KEY VALUES IN SYMBOLS
+To write the values on an axis as multiples of a symbol instead of numbers, add a line:
+   E in units of ρR/3ε0         (key values: ρR/3ε0, 1/4·ρR/3ε0, 1/9·ρR/3ε0 ...)
+   r in units of R              (1R is written R, then 2R, 3R ...)
+Write the formula in those units (here E = r inside, E = 1/r^2 outside, r in multiples of R).
+On that axis only the key values get labels, the plain tick numbers are left out.
+
 VALUE TABLES
 The table button (or Plugin > Value table from text box) puts a little x / y table under the
 formula. It picks the values itself: zeros, highest and lowest points, the ends of the range
@@ -160,6 +167,8 @@ CHANGES FROM THE ORIGINAL (github.com/xournalpp/xournalpp/pull/3811)
   fixed GTK warnings and a checkbox that greyed out the wrong field.
 
 NEW IN 2.20
+- Key values in symbols: "E in units of ρR/3ε0" writes them as ρR/3ε0, 1/4·ρR/3ε0 ...
+- Key values below 1 that are simple fractions are written as fractions (1/9).
 - Constants: R = 0.1, ρ = 1e-6, ε0 = 8.85e-12 on their own lines, used by name in formulas and ranges.
 
 NEW IN 2.19

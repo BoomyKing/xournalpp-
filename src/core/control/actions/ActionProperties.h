@@ -972,6 +972,10 @@ struct ActionProperties<Action::TOOL_FILL> {
 };
 
 template <>
+struct ActionProperties<Action::FILL_BETWEEN> {
+    static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->fillBetween(); }
+};
+template <>
 struct ActionProperties<Action::TOOL_FILL_OPACITY> {
     static bool initiallyEnabled(Control* ctrl) { return ctrl->getToolHandler()->hasCapability(TOOL_CAP_FILL); }
     static void callback(GSimpleAction*, GVariant*, Control* ctrl) {

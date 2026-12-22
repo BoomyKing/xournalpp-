@@ -506,6 +506,7 @@ void ToolMenuHandler::initToolItems() {
     // General tool configuration - working for every tool which support it
     emplaceCustomItemTgl("TOOL_FILL", Cat::TOOLS, Action::TOOL_FILL, "fill", _("Fill"));
     emplaceCustomItem("FILL_OPACITY", Cat::TOOLS, Action::TOOL_FILL_OPACITY, "fill-opacity", _("Fill Opacity"));
+    emplaceCustomItem("FILL_BETWEEN", Cat::TOOLS, Action::FILL_BETWEEN, "fill", _("Fill Between Selected Shapes"));
 
     emplaceCustomItemWithTarget("VERY_FINE", Cat::TOOLS, Action::TOOL_SIZE, TOOL_SIZE_VERY_FINE, "thickness-finer",
                                 _("Very Fine"));

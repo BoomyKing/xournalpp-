@@ -735,6 +735,10 @@
        <attribute name="label" translatable="yes">Fill opacity</attribute>
        <attribute name="action">win.tool-pen-fill-opacity</attribute>
       </item>
+      <item>
+       <attribute name="label" translatable="yes">Fill Between Selected Shapes</attribute>
+       <attribute name="action">win.fill-between</attribute>
+      </item>
      </section>
     </submenu>
     <submenu>

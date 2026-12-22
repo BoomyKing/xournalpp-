@@ -42,6 +42,23 @@ private:
     ElementPtr elementOwn;
 };
 
+/// Inserting an element at a given position in its layer (e.g. under the shapes it was made from)
+class InsertAtUndoAction: public UndoAction {
+public:
+    InsertAtUndoAction(const PageRef& page, Layer* layer, const Element* element, Element::Index pos);
+    ~InsertAtUndoAction() override;
+
+    bool undo(Control* control) override;
+    bool redo(Control* control) override;
+    std::string getText() override;
+
+private:
+    Layer* layer;
+    const Element* element;
+    Element::Index pos;
+    ElementPtr elementOwn;
+};
+
 class InsertsUndoAction: public UndoAction {
 public:
     InsertsUndoAction(const PageRef& page, Layer* layer, std::vector<const Element*> elements);

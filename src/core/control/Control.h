@@ -296,6 +296,9 @@ public:
     void setEraserType(EraserType type);
 
     void setFill(bool fill);
+    /// Fills the area between the selected shapes (the ring between two circles: inner shapes are holes), in the
+    /// pen's color and fill opacity, under the shapes
+    void fillBetween();
 
     TextEditor* getTextEditor();
 

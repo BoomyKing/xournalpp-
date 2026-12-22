@@ -612,6 +612,9 @@ void LoadHandler::parseStroke() {
     if (LoadHandlerHelper::getAttribInt("fill", true, this, fill)) {
         stroke->setFill(fill);
     }
+    if (const char* fillOnly = LoadHandlerHelper::getAttrib("fillOnly", true, this)) {
+        stroke->setFillOnly(strcmp(fillOnly, "true") == 0);
+    }
 
     const char* capStyleStr = LoadHandlerHelper::getAttrib("capStyle", true, this);
     if (capStyleStr != nullptr) {

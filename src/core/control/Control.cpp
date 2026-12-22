@@ -2589,6 +2589,86 @@ void Control::removeChangedDocumentListener(DocumentListener* dl) { this->change
 
 void Control::setCopyCutEnabled(bool enabled) { this->clipboardHandler->setCopyCutEnabled(enabled); }
 
+void Control::fillBetween() {
+    EditSelection* sel = this->win ? this->win->getXournal()->getSelection() : nullptr;
+    std::vector<const Stroke*> shapes;
+    if (sel) {
+        for (const Element* e: sel->getElementsView()) {
+            if (e->getType() == ELEMENT_STROKE) {
+                shapes.push_back(static_cast<const Stroke*>(e));
+            }
+        }
+    }
+    if (shapes.size() < 2) {
+        XojMsgBox::showErrorToUser(getGtkWindow(),
+                                   _("Select two shapes, one inside the other (like two circles), and then choose Fill "
+                                     "Between: the ring between them is filled, in the pen's color and fill opacity."));
+        return;
+    }
+    // Shapes that are filled already (like a solid ball in the middle) are drawings, not borders of the area: leave
+    // them out, as long as two borders remain
+    std::vector<const Stroke*> borders;
+    for (const Stroke* s: shapes) {
+        if (s->getFill() == -1) {
+            borders.push_back(s);
+        }
+    }
+    if (borders.size() >= 2) {
+        shapes = borders;
+    }
+    PageRef page = sel->getSourcePage();
+    Layer* layer = sel->getSourceLayer();
+    // (puts the shapes back on the page, where they were moved to)
+    clearSelection();
+
+    // The outermost shape first, then the others, each closed and back to the start of the outermost one: with the
+    // even-odd rule, a shape inside another is a hole, and the paths between them have no area.
+    std::sort(shapes.begin(), shapes.end(), [](const Stroke* a, const Stroke* b) {
+        return a->getElementWidth() * a->getElementHeight() > b->getElementWidth() * b->getElementHeight();
+    });
+    std::vector<Point> points;
+    const Point start = shapes.front()->getPointVector().front();
+    for (const Stroke* s: shapes) {
+        const auto& pts = s->getPointVector();
+        if (pts.empty()) {
+            continue;
+        }
+        for (const Point& p: pts) {
+            points.emplace_back(p.x, p.y);
+        }
+        points.emplace_back(pts.front().x, pts.front().y);
+        points.emplace_back(start.x, start.y);
+    }
+
+    auto fill = std::make_unique<Stroke>();
+    fill->setToolType(StrokeTool::PEN);
+    fill->setColor(toolHandler->getColor());
+    fill->setWidth(1);
+    const int alpha = toolHandler->getPenFill();
+    fill->setFill(alpha >= 0 ? alpha : 128);
+    fill->setFillOnly(true);
+    for (const Point& p: points) {
+        fill->addPoint(p);
+    }
+
+    // under the shapes, so that their lines stay on top
+    Element::Index pos = std::numeric_limits<Element::Index>::max();
+    this->doc->lock();
+    for (const Stroke* s: shapes) {
+        if (auto i = layer->indexOf(s); i != Element::InvalidIndex) {
+            pos = std::min(pos, i);
+        }
+    }
+    if (pos == std::numeric_limits<Element::Index>::max()) {
+        pos = 0;
+    }
+    const Element* ptr = fill.get();
+    layer->insertElement(std::move(fill), pos);
+    this->doc->unlock();
+    undoRedo->addUndoAction(std::make_unique<InsertAtUndoAction>(page, layer, ptr, pos));
+    page->fireElementChanged(ptr);
+}
+
 void Control::setFill(bool fill) {
     EditSelection* sel = nullptr;
     if (this->win) {

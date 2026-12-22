@@ -156,6 +156,7 @@ enum class Action : size_t {
     TOOL_SIZE,
     TOOL_FILL,
     TOOL_FILL_OPACITY,
+    FILL_BETWEEN,
     TOOL_COLOR,    ///< Action whose state is the current color with alpha set to 0xff (in ARGB as a uint32_t)
     SELECT_COLOR,  ///< Pops up a color chooser dialog
 

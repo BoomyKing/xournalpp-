@@ -106,6 +106,7 @@ constexpr const char* ACTION_NAMES[] = {  // Action to string conversion map
         "tool-size",
         "tool-fill",
         "tool-fill-opacity",
+        "fill-between",
         "tool-color",
         "select-color",
         "layer-show-all",

@@ -101,7 +101,12 @@ void StrokeView::draw(const Context& ctx) const {
             erasableStrokeView.drawFilling(cr);
         } else {
             StrokeViewHelper::pathToCairo(cr, s->getPointVector());
+            if (s->getFillOnly()) {
+                // shapes inside the outer one are holes (the ring between two circles)
+                cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+            }
             cairo_fill(cr);
+            cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
         }
     }
 
@@ -128,7 +133,9 @@ void StrokeView::draw(const Context& ctx) const {
         cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
     }
 
-    if (ErasableStroke* erasable = s->getErasable(); erasable != nullptr && ctx.showCurrentEdition) {
+    if (s->getFillOnly() && s->getFill() != -1) {
+        // no outline
+    } else if (ErasableStroke* erasable = s->getErasable(); erasable != nullptr && ctx.showCurrentEdition) {
         // don't render erasable for previews
         ErasableStrokeView erasableStrokeView(*erasable);
         erasableStrokeView.draw(cr);

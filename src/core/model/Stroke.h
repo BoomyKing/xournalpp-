@@ -109,6 +109,11 @@ public:
      */
     void setFill(int fill);
 
+    /// A shape that is only a filling (no outline), filled with the even-odd rule so that shapes inside it are
+    /// holes: made by "Fill Between" for the ring between two circles
+    bool getFillOnly() const { return fillOnly; }
+    void setFillOnly(bool f) { fillOnly = f; }
+
     void addPoint(const Point& p);
     size_t getPointCount() const;
     void freeUnusedPointItems();
@@ -223,6 +228,8 @@ private:
      *   1: The shape is nearly fully transparent filled
      */
     int fill = -1;
+
+    bool fillOnly = false;
 
     StrokeCapStyle capStyle = StrokeCapStyle::ROUND;
 };

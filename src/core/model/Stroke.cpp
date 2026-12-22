@@ -92,6 +92,7 @@ void Stroke::applyStyleFrom(const Stroke* other) {
     setToolType(other->getToolType());
     setWidth(other->getWidth());
     setFill(other->getFill());
+    setFillOnly(other->getFillOnly());
     setStrokeCapStyle(other->getStrokeCapStyle());
     setLineStyle(other->getLineStyle());
 
@@ -183,6 +184,8 @@ void Stroke::serialize(ObjectOutputStream& out) const {
 
     this->lineStyle.serialize(out);
 
+    out.writeInt(this->fillOnly ? 1 : 0);
+
     out.endObject();
 }
 
@@ -201,6 +204,8 @@ void Stroke::readSerialized(ObjectInputStream& in) {
 
     in.readData(this->points);
     this->lineStyle.readSerialized(in);
+
+    this->fillOnly = in.readInt() != 0;
 
     in.endObject();
 }

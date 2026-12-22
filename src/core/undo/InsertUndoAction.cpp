@@ -60,6 +60,36 @@ auto InsertUndoAction::redo(Control* control) -> bool {
     return true;
 }
 
+InsertAtUndoAction::InsertAtUndoAction(const PageRef& page, Layer* layer, const Element* element,
+                                       Element::Index pos):
+        UndoAction("InsertAtUndoAction"), layer(layer), element(element), pos(pos) {
+    this->page = page;
+}
+
+InsertAtUndoAction::~InsertAtUndoAction() = default;
+
+auto InsertAtUndoAction::getText() -> std::string { return _("Fill between"); }
+
+auto InsertAtUndoAction::undo(Control* control) -> bool {
+    Document* doc = control->getDocument();
+    doc->lock();
+    this->elementOwn = this->layer->removeElement(this->element).e;
+    doc->unlock();
+    this->page->fireElementChanged(this->element);
+    this->undone = true;
+    return true;
+}
+
+auto InsertAtUndoAction::redo(Control* control) -> bool {
+    Document* doc = control->getDocument();
+    doc->lock();
+    this->layer->insertElement(std::move(this->elementOwn), this->pos);
+    doc->unlock();
+    this->page->fireElementChanged(this->element);
+    this->undone = false;
+    return true;
+}
+
 InsertsUndoAction::InsertsUndoAction(const PageRef& page, Layer* layer, std::vector<const Element*> elements):
         UndoAction("InsertsUndoAction"), layer(layer), elements(std::move(elements)), elementsOwn(0) {
     this->page = page;

@@ -977,12 +977,58 @@ local function takeDrawLines(text)
   return table.concat(kept, "\n"), names
 end
 
+-- Units for the axes: "V(x)[V] = ..." or "E [V/m] = ..." on a formula's left side, and lines like
+-- "units: x [m], V [V]" or "unit x = m". Returns the text without them, and the units by name.
+local NAME_CHARS = "[%w_\128-\255]+"
+local function takeUnits(text)
+  local units = {}
+  local function add(name, unit)
+    name, unit = trim(M.normalize(name)), trim(unit)
+    if name ~= "" and unit ~= "" then units[name] = unit end
+  end
+  local kept = {}
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    local rest = line:match("^%s*[Uu]nits?%s*:?%s+(.-)%s*$")
+    if rest and not rest:find("[<>]") then
+      for _, item in ipairs(splitList(rest)) do
+        local nm, u = item:match("^(" .. NAME_CHARS .. ")%s*%[(.-)%]$")
+        if not nm then nm, u = item:match("^(" .. NAME_CHARS .. ")%s*[=:]%s*(.+)$") end
+        if not nm then nm, u = item:match("^(" .. NAME_CHARS .. ")%s+(.+)$") end
+        if nm then add(nm, (u:gsub("^%[(.*)%]$", "%1"))) end
+      end
+    else
+      kept[#kept + 1] = line
+    end
+  end
+  text = table.concat(kept, "\n")
+  -- V(x)[V] = ...  and  E [V/m] = ...
+  text = text:gsub("(" .. NAME_CHARS .. ")(%s*%b())%s*%[([^%[%]]*)%]%s*=", function(nm, args, u)
+    add(nm, u)
+    return nm .. args .. " ="
+  end)
+  text = text:gsub("(" .. NAME_CHARS .. ")%s*%[([^%[%]]*)%]%s*=", function(nm, u)
+    add(nm, u)
+    return nm .. " ="
+  end)
+  return text, units
+end
+
+-- "V" with the unit V -> "V [V]"
+local function withUnit(label, unit)
+  if not label or not unit then return label end
+  return label .. " [" .. unit .. "]"
+end
+
 function M.parseFormula(text)
-  local tableWanted, drawn
+  local tableWanted, drawn, units
   if type(text) == "string" then
+    -- (", units: ..." and ", draw V" at the end of a line work like lines of their own)
+    text = text:gsub("[,;]%s*([Uu]nits?%s*:?%s)", "\n%1"):gsub("[,;]%s*([Dd]raw%s*:?%s)", "\n%1")
     text, tableWanted = takeTableLines(text)
     text, drawn = takeDrawLines(text)
+    text, units = takeUnits(text)
   end
+  units = units or {}
   knownDefs = {}
   local result, err = parseFormulaRaw(text)
   knownDefs = {}
@@ -1006,6 +1052,18 @@ function M.parseFormula(text)
     end
     if #drawn == 1 then result.labelY = drawn[1] end
   end
+  -- units on the axes: the variable's, and the function's (or the one all the drawn functions share)
+  result.labelX = withUnit(result.labelX, units[result.labelX])
+  local yUnit = units[result.labelY]
+  if not yUnit then
+    for _, c in ipairs(result.curves) do
+      if not c.hidden and not result.parametric then
+        local u = c.rawName and units[c.rawName]
+        if yUnit == nil then yUnit = u or false elseif yUnit ~= u then yUnit = false end
+      end
+    end
+  end
+  result.labelY = withUnit(result.labelY, yUnit or nil)
   result.labelX, result.labelY = M.display(result.labelX), M.display(result.labelY)
   for _, c in ipairs(result.curves) do c.name = M.display(c.name) end
   result.table = tableWanted

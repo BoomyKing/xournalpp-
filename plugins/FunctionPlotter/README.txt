@@ -92,6 +92,14 @@ Notes: integrals and derivatives are worked out numerically (very accurately, bu
 should be 0 can come out as 0.00006). Where a function isn't defined it counts as 0 in an
 integral. In TeX formulas, write these the plain way (no \int).
 
+UNITS ON THE AXES
+Put the unit in square brackets after the name on the left side, or list them on a units line:
+   V(x)[V] = 3x, 0 <= x <= 2          (the vertical axis is named  V [V])
+   E [V/m] = 1000
+   units: x [m], V [V]                (also  unit x = m)
+The axes are then named like  x [m]  and  V [V]. When several functions with different units
+share the vertical axis, it's just named y.
+
 VALUE TABLES
 The table button (or Plugin > Value table from text box) puts a little x / y table under the
 formula. It picks the values itself: zeros, highest and lowest points, the ends of the range
@@ -140,6 +148,9 @@ CHANGES FROM THE ORIGINAL (github.com/xournalpp/xournalpp/pull/3811)
 - Replaced the luaxp parser with a small, sandboxed one with clear error messages.
 - Graph placed on the current page and selected; settings remembered; cm/mm units;
   fixed GTK warnings and a checkbox that greyed out the wrong field.
+
+NEW IN 2.18
+- Units on the axes: V(x)[V] = ..., or "units: x [m], V [V]".
 
 NEW IN 2.17
 - Formulas can use functions defined by other formulas: f(x), f'(x), integral(f, 0, x),

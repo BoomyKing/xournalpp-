@@ -224,7 +224,10 @@ local function tokenize(expr)
           tokens[#tokens + 1] = { kind = c == "(" and "lp" or (c == ")" and "rp" or "op"), text = c }
           i = i + 1
         else
-          return nil, string.format("Unexpected character '%s'.", c)
+          -- (the whole character, not just its first byte)
+          local whole = expr:match("^" .. utf8.charpattern, i) or c
+          return nil, string.format("The plotter can't read the character '%s'. Write it with plain letters "
+            .. "and digits (ε0 rather than ε₀).", M.display and M.display(whole) or whole)
         end
       end
     end
@@ -584,6 +587,9 @@ local REPLACEMENTS = {
   { "−", "-" }, { "–", "-" }, { "—", "-" }, { "·", "*" }, { "⋅", "*" }, { "×", "*" }, { "÷", "/" },
   { "²", "^2" }, { "³", "^3" }, { "π", "pi" }, { "≤", "<=" }, { "≥", ">=" }, { "⩽", "<=" }, { "⩾", ">=" },
   { "∈", " in " }, { "\u{00A0}", " " }, { "∫", " integral" }, { "ϵ", "ε" }, { "ɛ", "ε" }, { "ϱ", "ρ" }, { "′", "'" }, { "’", "'" },
+  -- subscripts (ε₀ is the name ε0) and a small o after ε (εₒ, εᵒ, and the Greek omicron in εο) mean ε0
+  { "₀", "0" }, { "₁", "1" }, { "₂", "2" }, { "₃", "3" }, { "₄", "4" }, { "₅", "5" }, { "₆", "6" }, { "₇", "7" },
+  { "₈", "8" }, { "₉", "9" }, { "εₒ", "ε0" }, { "εᵒ", "ε0" }, { "εο", "ε0" }, { "ε°", "ε0" },
 }
 -- Greek letters that can be variables or function names (ω, θ, α ...). π stays the constant pi, and Δ is
 -- kept for steps (Δx = 1). Inside the plugin each becomes a plain name, _g<code point> (ω -> _g969), and
